@@ -82,6 +82,61 @@ menu "IPRO Logging System"
         help
           Use mutex to ensure thread-safe logging.
 
+    config IPRO_LOG_DICT
+        bool "Dictionary logging (format strings stay in the ELF)"
+        default n
+        depends on IPRO_LOG_ENABLE
+        help
+          IPRO_LOGE/W/I/D/V send a short binary record instead of text: the
+          level, the timestamp, the task, the tag, the id of the format
+          string and the raw arguments. The format strings go to a section
+          of the ELF that is not loaded, so they cost no flash, and the
+          record is usually a quarter of the text line. IPRO Workbench's
+          monitor turns the records back into text with the build's ELF;
+          it checks the GNU build id the firmware repeats against the ELF
+          and says so when they differ, instead of printing wrong text.
+
+          Records share the UART with printf text and each is framed
+          (1E FF, length, CRC-16), so a monitor resynchronises after a
+          broken one. A plain terminal shows them as binary.
+
+          A uint8_t * argument is sent as text (for %s) unless the format has
+          a %p. ipro_log_set_output_func() does not see the records (the
+          firmware has no format string); define ipro_log_dict_output()
+          to send them elsewhere.
+
+          Limits: the format must be a string literal (a file that passes
+          a variable defines IPRO_LOG_DICT_DISABLE before including
+          ipro_log.h and logs as text); a call with more than 12 arguments
+          logs as text; C++ files log as text. Records go to the UART only,
+          not to the USB console mirror. Needs the SDK's common linker
+          script (the build id and the string section are placed there).
+
+    config IPRO_LOG_DICT_RECORD_MAX
+        int "Largest dictionary record (bytes)"
+        default 160
+        range 144 255
+        depends on IPRO_LOG_DICT
+        help
+          Payload limit of one record; it sits on the logging task's stack.
+          %s arguments are cut to fit; 144 bytes always fit the rest, so a
+          record is never dropped.
+
+    config IPRO_LOG_DICT_STR_MAX
+        int "Longest %s argument sent (bytes)"
+        default 64
+        range 8 240
+        depends on IPRO_LOG_DICT
+
+    config IPRO_LOG_DICT_SYNC_MS
+        int "Repeat the firmware identity every (ms)"
+        default 2000
+        range 100 60000
+        depends on IPRO_LOG_DICT
+        help
+          A monitor opened while the board runs learns the build id from
+          the next identity record; this is the longest it waits.
+
     choice LOG_OUTPUT_TYPE
         prompt "Log Output Type"
         default LOG_OUTPUT_UART

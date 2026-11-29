@@ -244,7 +244,8 @@ if (CONFIG_DEMO_SOC AND CONFIG_SHELL)
                 ${CMAKE_CURRENT_SOURCE_DIR}/demo/soc/usb_demo/cdc_acm_template.c
             )
         endif()
-        if (CONFIG_CHERRYUSB_DEVICE_VIDEO)
+        # IPRO6M EVK build: lcd/ipro6m_uvc.c owns usbd_video_open/close instead
+        if (CONFIG_CHERRYUSB_DEVICE_VIDEO AND NOT CONFIG_DEMO_LCD_ILI9341_DBI)
             target_sources(app PRIVATE
                 ${CMAKE_CURRENT_SOURCE_DIR}/demo/soc/usb_demo/video_static_mjpeg_template.c
             )

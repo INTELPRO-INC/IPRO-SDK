@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: Proprietary
  */
 
+#include <string.h>
 #include "drv_glb.h"
 #include "drv_mfg_efuse.h"
 #include "drv_ef_ctrl.h"
@@ -366,6 +367,28 @@ void mfg_efuse_write_macaddr(void)
         ;
 }
 
+/* MAC slot 0 as burned by ipro6s_slt_tester before 2026-11-25: octets in
+ * written order (no reversal) and a zero parity field. Accepted only with
+ * parity == 0 and the C2:74:15 OUI; mac[] gets network order. */
+int8_t mfg_efuse_read_macaddr_slt_legacy(uint8_t mac[6], uint8_t reload)
+{
+    static const uint8_t oui[3] = { 0xC2, 0x74, 0x15 };
+    uint32_t w[2];
+    int i;
+
+    mfg_efuse_read(EF_DATA_EF_WIFI_MAC_LOW_OFFSET, w, 2, reload);
+    if ((w[1] >> 16) & 0x3f) {
+        return -1;
+    }
+    for (i = 0; i < 4; i++) {
+        mac[i] = (uint8_t)(w[0] >> (8 * i));
+    }
+    mac[4] = (uint8_t)w[1];
+    mac[5] = (uint8_t)(w[1] >> 8);
+
+    return memcmp(mac, oui, sizeof(oui)) == 0 ? 0 : -1;
+}
+
 int8_t mfg_efuse_read_macaddr(uint8_t mac[6], uint8_t reload)
 {
     uint8_t slot = 0xff;
@@ -382,6 +405,11 @@ int8_t mfg_efuse_read_macaddr(uint8_t mac[6], uint8_t reload)
     if (slot != 0xff) {
         mfg_print("Read slot:%d\r\n", slot);
         ret = EF_Ctrl_Read_MAC_Address_Opt(slot, mac, reload);
+        if (ret != SUCCESS && slot == 0 &&
+            mfg_efuse_read_macaddr_slt_legacy(mac, 0) == 0) {
+            mfg_print("Slot 0 SLT legacy layout (no parity)\r\n");
+            ret = SUCCESS;
+        }
     } else {
         mfg_print("No written slot found\r\n");
     }

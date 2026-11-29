@@ -1,0 +1,18 @@
+/*
+ * Copy to link_local_config.h (gitignored) and fill in. Never commit the real file: it holds the
+ * LAN password. Only needed for `link rx lan` / `link tx lan <ip>` (development with a PC);
+ * the board-to-board link works with the defaults in src/link_config.h.
+ */
+#ifndef LINK_LOCAL_CONFIG_H
+#define LINK_LOCAL_CONFIG_H
+
+#define LINK_LAN_SSID "your-ap"
+#define LINK_LAN_PSK  "your-password"
+
+/* Optional overrides (defaults in src/link_config.h) */
+/* #define LINK_AP_SSID    "IPRO6M-LINK" */
+/* #define LINK_AP_PSK     "ipro6m-link" */
+/* #define LINK_AP_CHANNEL 6 */
+/* #define LINK_QUALITY    70 */
+
+#endif /* LINK_LOCAL_CONFIG_H */

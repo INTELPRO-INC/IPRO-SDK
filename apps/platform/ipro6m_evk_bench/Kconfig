@@ -1,0 +1,12 @@
+# IPRO6M EVK Wi-Fi performance and power measurement firmware.
+# The Wi-Fi network is not a build setting: join it at run time with `bench join <ssid> [password]`.
+menu "IPRO6M EVK Bench"
+
+config BENCH_COUNTRY_CODE
+    string "Wi-Fi country code (CN, JP, US or EU)"
+    default "US"
+    help
+      Sets the 2.4 GHz channels the station scans. US = channels 1-11 (also right for Taiwan),
+      EU / CN = 1-13, JP = 1-14.
+
+endmenu

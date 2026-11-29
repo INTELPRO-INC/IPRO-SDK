@@ -968,6 +968,24 @@ int wifi_mgmr_ap_sta_delete(uint8_t sta_idx);
 int wifi_mgmr_raw_80211_send(const wifi_mgmr_raw_send_params_t *config);
 
 /**
+ * wifi_mgmr_remain_on_channel
+ * Keep interface @p itf (e.g. "wl1", not connected) on channel @p freq (MHz) for @p duration_ms,
+ * without wpa_supplicant: management frames can be sent and received there. Re-arm before it ends.
+ * return:
+ *  0 : Success
+ *  -1 : Failed
+ */
+int wifi_mgmr_remain_on_channel(char *itf, uint16_t freq, uint32_t duration_ms);
+
+/**
+ * End the remain-on-channel of interface itf now (wifi_mgmr_remain_on_channel()), e.g. to move to
+ * another channel at once rather than when it expires.
+ *
+ * @return 0 on success, -1 otherwise
+ */
+int wifi_mgmr_cancel_remain_on_channel(char *itf);
+
+/**
  * wifi_mgmr_psk_cal
  * Calucate psk by using passpharse
  * return:

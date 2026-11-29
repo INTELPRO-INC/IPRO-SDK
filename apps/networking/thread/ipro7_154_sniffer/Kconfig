@@ -1,0 +1,27 @@
+mainmenu "IPRO7 802.15.4 Sniffer"
+
+source "$IPRO_SDK_BASE/Kconfig"
+
+menu "802.15.4 sniffer"
+
+config SNIFFER_DEFAULT_CHANNEL
+    int "Channel after boot"
+    range 11 26
+    default 15
+    help
+      Channel the radio is tuned to until the host sends `sniff ch` or
+      `sniff start <ch>`.
+
+config SNIFFER_RING_SLOTS
+    int "Frames buffered between the radio and the UART"
+    range 4 128
+    default 32
+    help
+      Each slot holds one frame (about 150 bytes). Frames that arrive
+      while every slot is waiting for the UART are counted as dropped.
+
+config SNIFFER_TASK_PRIORITY
+    int "Sender task priority"
+    default 4
+
+endmenu

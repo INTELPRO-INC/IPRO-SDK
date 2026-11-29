@@ -25,7 +25,15 @@
 extern "C" {
 #endif
 
+/* Fill buf with len random bytes; use it for keys and nonces, it is the only
+ * TRNG read that reports failures. Returns 0, -1 (buf NULL or TRNG timeout,
+ * also after one re-initialisation) or 1 (all-zero block, also after one
+ * re-initialisation); on a non-zero return treat the whole output as unusable. */
 int hal_rand_stream(uint8_t *buf, int len);
+/* hal_rand() and hal_sec_get_random_word() have no error return: if the TRNG
+ * still delivers nothing after three tries they print a message and stop the
+ * system (configASSERT() in FreeRTOS builds) instead of returning a value that
+ * is not random. */
 int hal_rand(void);
 uint32_t hal_sec_get_random_word(void);
 int hal_sec_trng_init(void);

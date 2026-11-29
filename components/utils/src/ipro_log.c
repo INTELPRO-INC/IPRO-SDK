@@ -436,3 +436,105 @@ void ipro_log_buffer_hexdump_internal(const char *tag, const void *buffer,
         ipro_log_write(level, tag, "%s  |%s|", hex_buffer, ascii_buffer);
     }
 }
+
+#ifdef CONFIG_IPRO_LOG_DICT
+/*
+ * Dictionary logging (CONFIG_IPRO_LOG_DICT): IPRO_LOGx sends a framed binary record instead of a
+ * text line. Wire format: ipro_log_dict_enc.h. Text from printf and ipro_log_write shares the UART.
+ */
+#include "ipro_log_dict_enc.h"
+
+/*
+ * The SDK linker scripts put .note.gnu.build-id (the build links with --build-id) between these.
+ * An app linker script without them fails to link here, on purpose: placed by the default orphan
+ * rules, the note could land in front of the image header.
+ */
+extern const uint8_t __ipro_build_id_start[];
+extern const uint8_t __ipro_build_id_end[];
+
+/* debug.c: writes bytes to the console UART as they are (no LF -> CRLF). */
+extern int newlibc_console_write_raw(const void *buf, uint32_t len);
+
+static bool g_dict_identity_sent = false;
+static uint32_t g_dict_identity_ms = 0;
+static uint32_t g_dict_records = 0;
+
+/**
+ * @brief Where dictionary frames go; an app may define its own (RTT, a file, a second UART)
+ * @return Bytes written; less than len when the frame was dropped
+ */
+__attribute__((weak)) int ipro_log_dict_output(const uint8_t *frame, uint32_t len)
+{
+    return newlibc_console_write_raw(frame, len);
+}
+
+/* The firmware identity, first and then every CONFIG_IPRO_LOG_DICT_SYNC_MS or
+ * IPRO_LOG_DICT_SYNC_RECORDS records (no RTOS: no clock), so a monitor opened while the board runs
+ * learns which ELF decodes it. Sent again with the next record when it did not go out. */
+static void ipro_log_dict_identity(uint32_t now)
+{
+    uint8_t frame[IPRO_LOG_DICT_IDENTITY_MAX];
+    uint32_t n = 0;
+    const uint8_t *build_id = ipro_log_dict_build_id(__ipro_build_id_start,
+        (uint32_t)(__ipro_build_id_end - __ipro_build_id_start), &n);
+    uint32_t len = ipro_log_dict_encode_identity(frame, build_id, n, !g_dict_identity_sent);
+    if (ipro_log_dict_output(frame, len) == (int)len) {
+        g_dict_identity_sent = true;
+        g_dict_identity_ms = now;
+        g_dict_records = 0;
+    }
+}
+
+/**
+ * @brief Sends one dictionary record (the IPRO_LOGx macros call it)
+ */
+void ipro_log_dict_write(uint32_t sig, const char *tag, uint32_t id, ...)
+{
+    ipro_log_level_t level = (ipro_log_level_t)((sig >> 28) & 0x7u);
+    if (!ipro_log_level_enabled(level)) {
+        return;
+    }
+
+#ifdef CONFIG_FREERTOS
+    /* Same rules as ipro_log_writev: no mutex with the scheduler stopped or in an ISR. */
+    bool need_mutex = (g_log_mutex != NULL) &&
+                      (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) &&
+                      (xPortIsInsideInterrupt() == pdFALSE);
+    if (need_mutex && xSemaphoreTake(g_log_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+#endif
+
+    uint32_t now = ipro_log_get_timestamp();
+    if (!g_dict_identity_sent || (uint32_t)(now - g_dict_identity_ms) >= CONFIG_IPRO_LOG_DICT_SYNC_MS
+        || g_dict_records >= IPRO_LOG_DICT_SYNC_RECORDS) {
+        ipro_log_dict_identity(now);
+    }
+
+    ipro_log_dict_meta_t meta = {
+        .level = (uint8_t)level,
+        .colors = g_log_config.enable_colors,
+        .has_timestamp = g_log_config.enable_timestamp,
+        .has_task = g_log_config.enable_thread_id,
+        .timestamp_ms = now,
+        .task = ipro_log_get_thread_id(),
+        .tag = g_log_config.enable_module_tag ? tag : NULL,
+    };
+    uint8_t frame[CONFIG_IPRO_LOG_DICT_RECORD_MAX + IPRO_LOG_DICT_FRAME_OVERHEAD];
+    va_list args;
+    va_start(args, id);
+    uint32_t len = ipro_log_dict_encode(frame, CONFIG_IPRO_LOG_DICT_RECORD_MAX, CONFIG_IPRO_LOG_DICT_STR_MAX,
+                                        &meta, id, sig, args);
+    va_end(args);
+    if (len > 0) {
+        (void)ipro_log_dict_output(frame, len);
+        g_dict_records++;
+    }
+
+#ifdef CONFIG_FREERTOS
+    if (need_mutex) {
+        xSemaphoreGive(g_log_mutex);
+    }
+#endif
+}
+#endif /* CONFIG_IPRO_LOG_DICT */

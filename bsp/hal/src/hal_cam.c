@@ -64,7 +64,7 @@ static uint32_t get_cam_clk(void);
 static uint32_t cam_cal_dvp_as_threshold(uint32_t width, uint32_t cam_clk, uint32_t sns_pclk);
 static uint32_t cam_cal_total_pix(uint32_t total_width, uint32_t cam_clk, uint32_t sns_pclk);
 static void cam_spi2dvp_cfg(cam_hal_cfg_t *cam_hal_cfg);
-static void cam_dvp_as_cfg(cam_hal_cfg_t *cam_hal_cfg);
+static int cam_dvp_as_cfg(cam_hal_cfg_t *cam_hal_cfg);
 static void cam_restore_parameter(cam_hal_cfg_t *cam_hal_cfg);
 static void cam_dvp2axi_set_callback(void);
 static void cam_dvp2axi_clr_callback(void);
@@ -176,7 +176,10 @@ static uint32_t get_cam_clk(void)
     return Clock_System_Clock_Get(DRV_SYSTEM_CLOCK_BCLK);
 #endif
 #ifdef CONFIG_IPRO6
-    return Clock_System_Clock_Get(DRV_SYSTEM_CLOCK_MCU_BCLK);
+    /* IPRO6 Clock_System_Clock_Get() (SDK and ROM) has no MCU_BCLK case and
+     * returns 0 for it. The bus clock is MCU_CLK / (BCLK_DIV + 1), which is
+     * what MCU_PBCLK returns (80 MHz on the IPRO6M EVK). */
+    return Clock_System_Clock_Get(DRV_SYSTEM_CLOCK_MCU_PBCLK);
 #endif
 #endif
 }
@@ -215,14 +218,22 @@ static void cam_spi2dvp_cfg(cam_hal_cfg_t *cam_hal_cfg)
     MM_MISC_SPI2DVP_INT_Enable();
 }
 
-static void cam_dvp_as_cfg(cam_hal_cfg_t *cam_hal_cfg)
+static int cam_dvp_as_cfg(cam_hal_cfg_t *cam_hal_cfg)
 {
     MM_MISC_DVP_AS_TG_Cfg dvp_as_tg = {0};
     MM_MISC_DVP_AS_Cfg dvp_as = {0};
     MM_MISC_S2P_Cfg_Type dvp_s2p = {0};
     uint32_t cam_clk = 0;
+    uint32_t sns_pclk = cam_hal_cfg->src_cfg.dvp_input.pclk;
 
     cam_clk = get_cam_clk();
+    /* Both DVP_AS formulas divide by these; a 0 here leaves fifoThreshold and
+     * totalHPixels as garbage and the frame as noise. */
+    if ((cam_clk == 0) || ((sns_pclk >> 1) == 0) || (cam_clk < (sns_pclk >> 1))) {
+        printf("cam: bad DVP_AS clocks, cam_clk %lu Hz, sensor pclk %lu Hz\r\n",
+               (unsigned long)cam_clk, (unsigned long)sns_pclk);
+        return -1;
+    }
 #ifdef CONFIG_IPRO7
     dvp_as.hSyncLevel = MM_MISC_ACTIVE_HIGH;
     dvp_as.vSyncLevel = MM_MISC_ACTIVE_HIGH;
@@ -250,6 +261,8 @@ static void cam_dvp_as_cfg(cam_hal_cfg_t *cam_hal_cfg)
     MM_MISC_Set_DVP_AS_TG_Cfg(&dvp_as_tg);
     MM_MISC_Set_DVP_AS_TG_State(ENABLE);
     MM_MISC_DVP_AS_Set_Cfg(&dvp_as);
+
+    return 0;
 }
 
 static void cam_restore_parameter(cam_hal_cfg_t *cam_hal_cfg)
@@ -531,10 +544,12 @@ int cam_init(cam_hal_cfg_t *cam_hal_cfg)
     cam_restore_parameter(cam_hal_cfg);
 
     // set isp input path
-    if (CAM_HAL_SRC_DVP_AS == cam_hal_cfg->cam_src)
-        cam_dvp_as_cfg(cam_hal_cfg);
-    else //(CAM_HAL_SRC_SPI2DVP == cam_hal_cfg->cam_src)
+    if (CAM_HAL_SRC_DVP_AS == cam_hal_cfg->cam_src) {
+        if (cam_dvp_as_cfg(cam_hal_cfg) != 0)
+            return -1;
+    } else { //(CAM_HAL_SRC_SPI2DVP == cam_hal_cfg->cam_src)
         cam_spi2dvp_cfg(cam_hal_cfg);
+    }
 
     // set dvp2axi A & B
     cam_dvp2axi_cfg(cam_hal_cfg);

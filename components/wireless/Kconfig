@@ -114,6 +114,39 @@ config WIFI_AP_MAC_SPLIT
       images always set it; set it in a standalone image that runs
       wifi_ap_start.
 
+config WIFI_MONITOR
+    bool "Monitor mode (sniffer)"
+    depends on WIFI6
+    help
+      Builds the fhost monitor interface (wifi_mgmr_sniffer_*). Opt-in:
+      it moves register 0x24B40408 off its legacy value, so images that
+      do not ask for it keep the legacy setting. IPRO NOW does not need
+      it.
+
+config WIFI_RAW_TXFRAME_CNT
+    int "Descriptors for internally built and raw 802.11 frames"
+    depends on WIFI6
+    default 0
+    help
+      Raises the macsw internal frame descriptor count (default 2, from
+      NX_VIRT_DEV_MAX) for raw 802.11 links such as IPRO NOW that keep
+      several management frames in flight. Each costs about 600 bytes of
+      Wi-Fi RAM. 0 keeps the default. Overridden in both rwnx_config.h
+      headers (the LMAC sources include ip/lmac/src/rwnx/rwnx_config.h).
+
+config WIFI_RAW_LONG_CNT
+    int "Buffers for raw management frames longer than 384 bytes"
+    depends on WIFI6
+    default 1
+    help
+      A raw management frame longer than an internal frame's own buffer
+      (NX_TXFRAME_LEN, 384 bytes) is sent from one of these 1600-byte
+      buffers in Wi-Fi RAM, one per such frame in flight. Before they
+      existed the copy ran past the descriptor into its neighbours'
+      policy tables and into tx_agg_desc_arena (HW_ERR PT_ERROR +
+      AC_3_TX_DMA_DEAD with frames in flight). 0 refuses longer frames.
+      IPRO NOW keeps this many frames in flight.
+
 config IPRO6S_HOTCODE
     bool "Place per-frame hot functions in TCM"
     help
@@ -179,6 +212,7 @@ config LOWER_MAC_15P4_LIB
     bool
     default IEEE802154_ENABLE
 
+osource "components/wireless/ipro_now/Kconfig"
 osource "components/wireless/coex_bz/Kconfig"
 
 config OPENTHREAD_ENABLE

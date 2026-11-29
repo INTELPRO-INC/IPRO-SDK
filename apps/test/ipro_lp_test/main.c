@@ -61,6 +61,8 @@
 /* LP diagnostic data saved from retained OCRAM before platform_init */
 uint32_t g_lp_diag[4];
 uint32_t g_lp_rsv2, g_lp_rsv3;  /* HBN trace saved before platform_init */
+/* HBN_IRQ_STAT / IRQ_MODE / PAD_CTRL_0 / PAD_CTRL_1 as main() found them */
+static uint32_t g_hbn_boot[4];
 
 /*
  * FREERTOS HOOKS — idle hook calls PDS when auto-enabled
@@ -143,6 +145,12 @@ int main(void)
     /* Clear HBN_RSV0 immediately so hardware reset always cold boots.
      * Without this, if LP firmware crashes, reset re-enters LP → infinite crash loop. */
     *(volatile uint32_t *)(HBN_BASE + HBN_RSV0_OFFSET) = 0;
+
+    /* Which HBN source woke us, before anything clears it */
+    g_hbn_boot[0] = *(volatile uint32_t *)(HBN_BASE + HBN_IRQ_STAT_OFFSET);
+    g_hbn_boot[1] = *(volatile uint32_t *)(HBN_BASE + HBN_IRQ_MODE_OFFSET);
+    g_hbn_boot[2] = *(volatile uint32_t *)(HBN_BASE + HBN_PAD_CTRL_0_OFFSET);
+    g_hbn_boot[3] = *(volatile uint32_t *)(HBN_BASE + HBN_PAD_CTRL_1_OFFSET);
 
     /* Read LP diagnostic from OCRAM at 0x1101FFF0 (survives bootrom cold boot).
      * LP assembly writes here AFTER SRAM config restore (Stage 2+). */
@@ -241,6 +249,11 @@ int main(void)
                (unsigned long)ctx->wake_counter,
                (unsigned long)ctx->wake_reason);
     }
+    printf("[HBN] boot IRQ_STAT 0x%08lx (pins [10:0]=GPIO10.. 0x%03lx, RTC %lu) "
+           "IRQ_MODE 0x%08lx PAD_CTRL_0/1 0x%08lx/0x%08lx\r\n",
+           (unsigned long)g_hbn_boot[0], (unsigned long)(g_hbn_boot[0] & 0x7FFU),
+           (unsigned long)((g_hbn_boot[0] >> 16) & 1U), (unsigned long)g_hbn_boot[1],
+           (unsigned long)g_hbn_boot[2], (unsigned long)g_hbn_boot[3]);
 
     /* Initialize Low Power framework */
     int ret = hal_lp_init();

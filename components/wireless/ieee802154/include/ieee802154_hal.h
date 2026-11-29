@@ -333,6 +333,23 @@ ieee802154_error_t ieee802154_hal_set_ext_addr(const ieee802154_ext_addr_t *ext_
 ieee802154_error_t ieee802154_hal_set_promiscuous(bool enable);
 
 /**
+ * @brief Observer for frames received with a bad FCS (sniffers)
+ *
+ * The MAC normally drops these frames without an event. With an observer
+ * set, the MAC hands them to the HAL and the HAL passes each one to
+ * @p observer, PSDU and FCS as received (length = PHR value), with RSSI,
+ * LQI and the end-of-SFD timestamp filled in like an RX_DONE frame. Frames
+ * with a good FCS keep arriving as IEEE802154_EVENT_RX_DONE.
+ *
+ * Runs in interrupt context: copy what is needed and return.
+ *
+ * @param observer Callback, or NULL to drop bad frames again
+ * @return IEEE802154_ERROR_NOT_INITIALIZED before ieee802154_hal_init()
+ */
+typedef void (*ieee802154_hal_rx_bad_fcs_cb_t)(const ieee802154_frame_t *frame);
+ieee802154_error_t ieee802154_hal_set_rx_bad_fcs_observer(ieee802154_hal_rx_bad_fcs_cb_t observer);
+
+/**
  * @brief Enable/disable auto ACK
  * 
  * @param enable true to enable, false to disable

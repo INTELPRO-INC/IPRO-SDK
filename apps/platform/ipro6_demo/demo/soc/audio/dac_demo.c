@@ -73,7 +73,7 @@ static dma_device_t dac_dma_dev = {
 void demo_dac_dma(uint32_t *p_u32addr, uint32_t bufsize, uint32_t sample_freq)
 {
     int ret = 0;
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
 
     dac_device_t dac0 = {
         .caps = COMMON_CAPS_DMA_TX,

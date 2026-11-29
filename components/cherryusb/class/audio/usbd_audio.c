@@ -138,6 +138,8 @@ static int audio_class_interface_request_handler(struct usb_setup_packet *setup,
                                     volume_db = volume / 256;
                                 } else if (volume > 0x8000) {
                                     volume_db = (0xffff - volume + 1) / -256;
+                                } else {
+                                    volume_db = -128; /* 0x8000 is -inf (UAC1 5.2.2.4.3.2), not 0 dB */
                                 }
                                 volume_db += 128; /* 0 ~ 255 */
                                 USB_LOG_DBG("Set ep:0x%02x ch:%d volume:0x%04x\r\n", ep, ch, volume);

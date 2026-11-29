@@ -193,24 +193,28 @@ int mbedtls_gcm_starts(mbedtls_gcm_context *ctx,
         /*
          * General case: J0 = GHASH_H(IV || pad || 0^64 || [len(IV)]^64)
          * where pad brings (IV || pad) to a multiple of 16 bytes.
+         *
+         * Use the context's own GMAC handle; it is restarted for the AAD
+         * below. Never clear a handle through its cacheable address before
+         * sec_gmac_start(): the HAL writes the key through the non-cacheable
+         * alias, and a dirty line evicted later would overwrite it.
          */
-        sec_gmac_handle_t iv_gmac;
-        memset(&iv_gmac, 0, sizeof(iv_gmac));
+        sec_gmac_handle_t *iv_gmac = &ctx->gmac_handle;
 
-        ret = sec_gmac_start(&iv_gmac, ctx->h_key);
+        ret = sec_gmac_start(iv_gmac, ctx->h_key);
         if (ret != 0)
             return MBEDTLS_ERR_GCM_HW_ACCEL_FAILED;
 
-        ret = sec_gmac_clear(&iv_gmac);
+        ret = sec_gmac_clear(iv_gmac);
         if (ret != 0) {
-            sec_gmac_deinit(&iv_gmac);
+            sec_gmac_deinit(iv_gmac);
             return MBEDTLS_ERR_GCM_HW_ACCEL_FAILED;
         }
 
         /* Feed IV (GMAC pads partial blocks with zeros) */
-        ret = sec_gmac_update(&iv_gmac, iv, iv_len);
+        ret = sec_gmac_update(iv_gmac, iv, iv_len);
         if (ret != 0) {
-            sec_gmac_deinit(&iv_gmac);
+            sec_gmac_deinit(iv_gmac);
             return MBEDTLS_ERR_GCM_HW_ACCEL_FAILED;
         }
 
@@ -226,14 +230,14 @@ int mbedtls_gcm_starts(mbedtls_gcm_context *ctx,
         memset(work_buf, 0, 16);
         gcm_put_be64(work_buf + 8, (uint64_t)iv_len * 8);
 
-        ret = sec_gmac_update(&iv_gmac, work_buf, 16);
+        ret = sec_gmac_update(iv_gmac, work_buf, 16);
         if (ret != 0) {
-            sec_gmac_deinit(&iv_gmac);
+            sec_gmac_deinit(iv_gmac);
             return MBEDTLS_ERR_GCM_HW_ACCEL_FAILED;
         }
 
-        ret = sec_gmac_finish(&iv_gmac, ctx->y);
-        sec_gmac_deinit(&iv_gmac);
+        ret = sec_gmac_finish(iv_gmac, ctx->y);
+        sec_gmac_deinit(iv_gmac);
         if (ret != 0)
             return MBEDTLS_ERR_GCM_HW_ACCEL_FAILED;
     }

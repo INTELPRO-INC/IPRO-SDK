@@ -123,6 +123,23 @@ int lp_tickless_start(const char *host, uint16_t port, uint32_t delay_s,
                       uint32_t dtim_ms, uint32_t repeat, uint32_t awake_s);
 int lp_tickless_stop(void);
 
+/**
+ * @brief DTIM period the wake schedule follows (`lp dtim <n>`); also sets the
+ * association listen interval (capped at 20), effective at the next association.
+ */
+void lp_demo_set_dtim_num(uint8_t n);
+uint8_t lp_demo_get_dtim_num(void);
+
+/**
+ * @brief Park the calling task in DTIM PDS standby on a connection it owns.
+ *
+ * For apps that keep their own socket open through sleep (no tcpdtim host, no
+ * keepalive). dtim_ms = one blob cycle (lp_demo_set_dtim_num() x beacon
+ * interval, ~1024 for DTIM10). Returns 0 after ms, 1 if stopped, -1 if
+ * tickless is already running; returns with PS exited, ready to transmit.
+ */
+int lp_tickless_park(uint32_t ms, uint32_t dtim_ms);
+
 /* Sleep-clock policy (2026-09-13). The override lives in a retained HBN RAM
  * word: it survives a soft reset / WDT / PDS, a power cycle clears it back
  * to the build policy (auto-probe, or CONFIG_LP_FORCE_RC32K). Resolved once

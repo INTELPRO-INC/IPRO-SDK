@@ -18,6 +18,7 @@
 
 #include "string.h"
 #include "drv_ef_ctrl.h"
+#include "drv_ef_cfg.h"
 #include "ef_data_0_reg.h"
 
 #define EF_CTRL_EFUSE_CYCLE_PROTECT (0xbf << 24)
@@ -460,36 +461,55 @@ void ATTR_TCM_SECTION EF_Ctrl_Read_Device_Info(Efuse_Device_Info_Type *deviceInf
     *p = tmpVal;
 }
 
+/*
+ * XTAL capcode in eFuse.
+ *
+ * IPRO7 stores one capcode: the "xtal" common trim in drv_ef_cfg.c (eFuse
+ * word 0x58, value [7:0], parity [8], enable [9]), sized for the 8-bit AON
+ * XTAL HF capcode. The slot API below comes from the BL70x driver, where a
+ * 6-bit code had three slots; its IPRO7 port wrote one layout and read
+ * another (tracker/ipro7#435). Slot 0 is now the "xtal" trim. Slots 1 and 2
+ * have no storage on IPRO7 - bits [29:20] of the same word are the factory
+ * psram_trim - so they read as "not empty" and refuse writes.
+ */
+#define EF_CAPCODE_TRIM_NAME "xtal"
+#define EF_CAPCODE_SLOT_NUM  1
+
+/****************************************************************************/ /**
+ * @brief  Whether a capcode slot is empty
+ *
+ * @param  slot: Cap code slot, only 0 on IPRO7
+ * @param  reload: Whether reload
+ *
+ * @return 1 if the slot is empty, 0 if it holds a value or does not exist
+ *
+*******************************************************************************/
 uint8_t EF_Ctrl_Is_CapCode_Empty(uint8_t slot, uint8_t reload)
 {
-    uint32_t tmp = 0xffffffff;
+    Efuse_Common_Trim_Type trim;
+
+    if (slot >= EF_CAPCODE_SLOT_NUM) {
+        return 0;
+    }
 
     /* Switch to AHB clock */
     EF_Ctrl_Sw_AHB_Clk_0();
 
-    if (reload) {
-        EF_CTRL_LOAD_BEFORE_READ_R0;
-    }
+    EF_Ctrl_Read_Common_Trim(EF_CAPCODE_TRIM_NAME, &trim, reload);
 
-    if (slot == 0) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        return (EF_Ctrl_Is_All_Bits_Zero(tmp, 0, 7));
-    } else if (slot == 1) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        return (EF_Ctrl_Is_All_Bits_Zero(tmp, 10, 7));
-    } else if (slot == 2) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        return (EF_Ctrl_Is_All_Bits_Zero(tmp, 20, 7));
-    } else {
-        return 0;
-    }
+    return trim.empty;
 }
 
 /****************************************************************************/ /**
  * @brief  Efuse write Cap code
  *
- * @param  slot: Cap code slot
- * @param  code: Cap code value
+ * The shadow registers are reloaded from eFuse first, so each call starts
+ * from what is burned. With program set, a slot that already holds a value
+ * is refused: eFuse bits only go from 0 to 1, so a second value would be
+ * ORed into the first.
+ *
+ * @param  slot: Cap code slot, only 0 on IPRO7
+ * @param  code: Cap code value (8-bit AON XTAL HF capcode)
  * @param  program: Whether program
  *
  * @return SUCCESS or ERROR
@@ -497,10 +517,10 @@ uint8_t EF_Ctrl_Is_CapCode_Empty(uint8_t slot, uint8_t reload)
 *******************************************************************************/
 int EF_Ctrl_Write_CapCode_Opt(uint8_t slot, uint8_t code, uint8_t program)
 {
-    uint32_t tmp;
-    uint8_t trim;
+    Efuse_Common_Trim_Type trim;
+    uint8_t parity;
 
-    if (slot >= 3) {
+    if (slot >= EF_CAPCODE_SLOT_NUM) {
         return ERROR;
     }
 
@@ -508,19 +528,13 @@ int EF_Ctrl_Write_CapCode_Opt(uint8_t slot, uint8_t code, uint8_t program)
     EF_Ctrl_Sw_AHB_Clk_0();
     EF_CTRL_LOAD_BEFORE_READ_R0;
 
-    trim = (code << 1);
-    trim |= (1 << 0);
-
-    if (slot == 0) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        writel(tmp | (trim << 0), EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-    } else if (slot == 1) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        writel(tmp | (trim << 10), EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-    } else if (slot == 2) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        writel(tmp | (trim << 20), EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
+    EF_Ctrl_Read_Common_Trim(EF_CAPCODE_TRIM_NAME, &trim, 0);
+    if (program && !trim.empty) {
+        return ERROR;
     }
+
+    parity = EF_Ctrl_Get_Trim_Parity(code, trim.len);
+    EF_Ctrl_Write_Common_Trim_Shadow(EF_CAPCODE_TRIM_NAME, 1, parity, code);
 
     if (program) {
         EF_Ctrl_Program_Efuse_0();
@@ -534,41 +548,33 @@ int EF_Ctrl_Write_CapCode_Opt(uint8_t slot, uint8_t code, uint8_t program)
 /****************************************************************************/ /**
  * @brief  Efuse read Cap code
  *
- * @param  slot: Cap code slot
+ * @param  slot: Cap code slot, only 0 on IPRO7
  * @param  code: Cap code pointer
  * @param  reload: Whether reload
  *
- * @return SUCCESS or ERROR
+ * @return SUCCESS, or ERROR if the slot does not exist, is not enabled or
+ *         fails its parity check
  *
 *******************************************************************************/
 int EF_Ctrl_Read_CapCode_Opt(uint8_t slot, uint8_t *code, uint8_t reload)
 {
-    uint32_t tmp;
-    uint8_t trim = 0;
+    Efuse_Common_Trim_Type trim;
+
+    if ((slot >= EF_CAPCODE_SLOT_NUM) || (code == NULL)) {
+        return ERROR;
+    }
 
     /* Switch to AHB clock */
     EF_Ctrl_Sw_AHB_Clk_0();
 
-    if (reload) {
-        EF_CTRL_LOAD_BEFORE_READ_R0;
+    EF_Ctrl_Read_Common_Trim(EF_CAPCODE_TRIM_NAME, &trim, reload);
+
+    if (!trim.en || (EF_Ctrl_Get_Trim_Parity(trim.value, trim.len) != trim.parity)) {
+        return ERROR;
     }
 
-    if (slot == 0) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_5_W3_OFFSET);
-        trim = (tmp >> 25) & 0x7f;
-    } else if (slot == 1) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        trim = (tmp >> 9) & 0x7f;
-    } else if (slot == 2) {
-        tmp = readl(EF_DATA_BASE + EF_DATA_0_EF_KEY_SLOT_3_W3_OFFSET);
-        trim = (tmp >> 25) & 0x7f;
-    }
-
-    if (trim & 0x01) {
-        *code = trim >> 1;
-        return SUCCESS;
-    }
-    return ERROR;
+    *code = (uint8_t)trim.value;
+    return SUCCESS;
 }
 
 /****************************************************************************/ /**

@@ -307,25 +307,25 @@ macro(setup_project name)
   COMMAND ${CMAKE_COMMAND} -E copy ${MAP_FILE} ${OUTPUT_DIR}/${name}/${proj_name}.map
   COMMAND ${CMAKE_COMMAND} -E copy ${BIN_FILE} ${OUTPUT_DIR}/${name}/${proj_name}.bin
   COMMAND ${CMAKE_COMMAND} -E copy ${BIN_FILE} ${OUTPUT_DIR}/project.bin
-  COMMENT "Generate ${BIN_FILE}\r\n"
+  COMMENT "Generate ${BIN_FILE}"
   )
   if(CONFIG_GENERATE_ASM)
   add_custom_command(TARGET ${proj_name}.elf POST_BUILD
   COMMAND ${CMAKE_OBJDUMP} -d -S $<TARGET_FILE:${proj_name}.elf> >${ASM_FILE}
   COMMAND ${CMAKE_COMMAND} -E copy ${ASM_FILE} ${OUTPUT_DIR}/${name}/${proj_name}.asm
-  COMMENT "Generate ${ASM_FILE}\r\n"
+  COMMENT "Generate ${ASM_FILE}"
   )
   endif()
 
   else()
   add_custom_command(TARGET ${proj_name}.elf POST_BUILD
   COMMAND ${CMAKE_OBJCOPY} -Obinary $<TARGET_FILE:${proj_name}.elf> ${BIN_FILE}
-  COMMENT "Generate ${BIN_FILE}\r\n"
+  COMMENT "Generate ${BIN_FILE}"
   )
   if(CONFIG_GENERATE_ASM)
   add_custom_command(TARGET ${proj_name}.elf POST_BUILD
   COMMAND ${CMAKE_OBJDUMP} -d -S $<TARGET_FILE:${proj_name}.elf> >${ASM_FILE}
-  COMMENT "Generate ${ASM_FILE}\r\n"
+  COMMENT "Generate ${ASM_FILE}"
   )
   endif()
   endif()

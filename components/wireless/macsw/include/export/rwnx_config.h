@@ -490,6 +490,12 @@
 #undef NX_TXFRAME_CNT
 #define NX_TXFRAME_CNT  2
 #endif
+/// Raw 802.11 links (IPRO NOW) keep several management frames in flight: CFG_TXFRAME_CNT raises the
+/// count (each one costs a descriptor and an NX_TXFRAME_LEN buffer in shared RAM)
+#if defined(CFG_TXFRAME_CNT) && (CFG_TXFRAME_CNT > NX_TXFRAME_CNT)
+#undef NX_TXFRAME_CNT
+#define NX_TXFRAME_CNT  CFG_TXFRAME_CNT
+#endif
 
 
 /// Maximum size of a TX frame generated internally

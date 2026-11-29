@@ -54,6 +54,11 @@
 #include <stdbool.h>
 #include <string.h>
 
+#if defined(CONFIG_IPRO7)
+#include <system_soc.h>         /* CPU_Interrupt_Disable, USB_IRQn */
+#define CONSOLE_EP_GUARD 1
+#endif
+
 /* ---- USB identity (overridable per app via -D in CMakeLists) ---- */
 #ifndef USB_CONSOLE_VID
 #define USB_CONSOLE_VID 0x3896
@@ -88,6 +93,7 @@
  * when the host has the console port closed. Power-of-two for masked wrap. */
 #define CONSOLE_RING_BYTES (4u * 1024u)
 #define TX_CHUNK_BYTES     512u
+#define USB_CONSOLE_TX_PRIO 2u       /* low: logging never competes with the application */
 
 _Static_assert((CONSOLE_RING_BYTES & (CONSOLE_RING_BYTES - 1)) == 0,
                "CONSOLE_RING_BYTES must be power of 2");
@@ -220,7 +226,20 @@ static void console_tx_task(void *pv)
             xSemaphoreTake(s_sig, pdMS_TO_TICKS(100));
             continue;
         }
-        if (usbd_ep_start_write(CDC_IN_EP, s_tx_buf, n) < 0) {
+        /* usbd_ep_start_write takes no lock and every IPRO7 endpoint shares one VDMA: the
+         * OUT callback re-arming its read in the USB ISR, or another task's endpoint call,
+         * in the middle of this one leaves the endpoint stuck (replies lost, input dead)
+         * under sustained output. Keep both out for the few microseconds it takes. */
+#ifdef CONSOLE_EP_GUARD
+        vTaskSuspendAll();
+        CPU_Interrupt_Disable(USB_IRQn);
+#endif
+        const int wr = usbd_ep_start_write(CDC_IN_EP, s_tx_buf, n);
+#ifdef CONSOLE_EP_GUARD
+        CPU_Interrupt_Enable(USB_IRQn);
+        (void)xTaskResumeAll();
+#endif
+        if (wr < 0) {
             vTaskDelay(pdMS_TO_TICKS(10));                     /* host port not open */
             continue;
         }
@@ -270,6 +289,19 @@ static void usb_console_event_cb(uint8_t event)
 
 bool usb_console_is_connected(void) { return s_configured; }
 
+uint32_t usb_console_tx_pending(void) { return s_ready ? ring_used() : 0u; }
+
+static TaskHandle_t s_tx_task;
+static uint32_t s_tx_prio = USB_CONSOLE_TX_PRIO;   /* also before the task exists */
+
+void usb_console_set_tx_priority(uint32_t prio)
+{
+    s_tx_prio = prio ? prio : USB_CONSOLE_TX_PRIO;
+    if (s_tx_task) {
+        vTaskPrioritySet(s_tx_task, (UBaseType_t)s_tx_prio);
+    }
+}
+
 /* ---- Init ---- */
 static struct usbd_interface s_intf0, s_intf1;
 static struct usbd_endpoint s_ep_out = { .ep_addr = CDC_OUT_EP, .ep_cb = cdc_out_cb };
@@ -282,9 +314,9 @@ static int console_core_init(void)
     if (!s_sig || !s_tx_done)
         return -1;
 
-    xTaskCreateStatic(console_tx_task, "usb_con",
-                      sizeof(s_stack) / sizeof(StackType_t),
-                      NULL, 2, s_stack, &s_tcb);
+    s_tx_task = xTaskCreateStatic(console_tx_task, "usb_con",
+                                  sizeof(s_stack) / sizeof(StackType_t),
+                                  NULL, (UBaseType_t)s_tx_prio, s_stack, &s_tcb);
 
     s_ready = true;   /* ring + signal up -> usb_console_write may publish now */
     return 0;
@@ -331,6 +363,8 @@ void usb_console_notify_event(uint8_t event)
 #include "usb_console.h"
 int      usb_console_init(void)                       { return 0; }
 uint32_t usb_console_write(const void *b, uint32_t l) { (void)b; (void)l; return 0; }
+uint32_t usb_console_tx_pending(void)                 { return 0; }
+void     usb_console_set_tx_priority(uint32_t prio)   { (void)prio; }
 bool     usb_console_is_connected(void)               { return false; }
 
 #endif /* CONFIG_DEBUG_CONSOLE_USB */

@@ -94,7 +94,8 @@ int sec_dsa_mexp_binary(uint32_t size, const uint32_t *a, const uint32_t *b, con
     uint32_t i, j, k;
     uint32_t tmp;
     uint32_t isOne = 0;
-    uint8_t *p = (uint8_t *)b;
+    const uint8_t *p = (const uint8_t *)b;
+    uint32_t nBytes = size >> 3;
     SEC_ENG_PKA_REG_SIZE_Type nregType = sec_dsa_get_reg_size(size);
     SEC_ENG_PKA_REG_SIZE_Type lregType = sec_dsa_get_reg_size(size * 2);
     uint32_t dataSize = (size >> 3) >> 2;
@@ -107,7 +108,10 @@ int sec_dsa_mexp_binary(uint32_t size, const uint32_t *a, const uint32_t *b, con
     /* base = a */
     Sec_Eng_PKA_Write_Data(nregType, 4, (uint32_t *)a, dataSize, 0);
 
-    /* number = 1 (accumulator init) */
+    /* number = 1 (accumulator init). The immediate load (SLIR) sets only the
+     * low word, and a PKA reset does not clear the register file, which all
+     * register sizes share: clear the whole register first. */
+    Sec_Eng_PKA_CREG(nregType, 5, dataSize, 1);
     Sec_Eng_PKA_Write_Immediate(nregType, 5, 0x01, 1);
 #ifdef DSA_DBG
     Sec_Eng_PKA_Read_Data(nregType, 5, (uint32_t *)pka_tmp, dataSize);
@@ -124,16 +128,16 @@ int sec_dsa_mexp_binary(uint32_t size, const uint32_t *a, const uint32_t *b, con
     printf("base:\r\n");
     platform_dump(pka_tmp, dataSize * 4);
 #endif
-    /* Remove zeros bytes*/
+    /* Skip the leading zero bytes of b; an all-zero b leaves number = 1 */
     k = 0;
 
-    while (p[k] == 0 && k < (size >> 3)) {
+    while (k < nBytes && p[k] == 0) {
         k++;
     }
 
-    i = (size >> 3) - 1;
-
-    for (; i >= k; i--) {
+    /* Bytes nBytes - 1 (least significant) down to k; i is unsigned, so
+     * count down without testing i >= 0 */
+    for (i = nBytes; i-- > k;) {
         tmp = p[i];
         j = 0;
 

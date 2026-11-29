@@ -15,6 +15,7 @@
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/bignum.h"
+#include "mbedtls/platform_util.h"
 #include "hal_sec_ecdsa.h"
 #include <string.h>
 
@@ -150,84 +151,79 @@ cleanup:
 
 /**
  * @brief ECDSA signature generation — HW accelerated with SW fallback
+ *
+ * The HAL gets e = hash mod N (derive_mpi) as 8 words and a nonce k drawn
+ * with mbedtls_ecp_gen_privkey(), so k is in [1, N - 1].
  */
 int mbedtls_ecdsa_sign(mbedtls_ecp_group *grp, mbedtls_mpi *r, mbedtls_mpi *s,
                        const mbedtls_mpi *d, const unsigned char *buf, size_t blen,
                        int (*f_rng)(void *, unsigned char *, size_t), void *p_rng)
 {
-    int ret;
+    int ret, sign_tries;
+    int hw_ready = 0;
     sec_ecp_type ecp_type;
+    mbedtls_mpi e, k;
     uint32_t hash_words[8];
     uint32_t priv_words[8];
     uint32_t k_words[8];
     uint32_t r_words[8];
     uint32_t s_words[8];
-    size_t hash_len_words;
 
     /* Software fallback for unsupported curves */
     ret = mbedtls_to_hal_curve(grp->id, &ecp_type);
     if (ret != 0)
         return ecdsa_sign_sw(grp, r, s, d, buf, blen, f_rng, p_rng);
 
+    if (f_rng == NULL)
+        return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
+
+    if (mbedtls_mpi_cmp_int(d, 1) < 0 || mbedtls_mpi_cmp_mpi(d, &grp->N) >= 0)
+        return MBEDTLS_ERR_ECP_INVALID_KEY;
+
+    mbedtls_mpi_init(&e);
+    mbedtls_mpi_init(&k);
+
+    /* e = leading N-bits of the hash, mod N, as 32 big-endian bytes */
+    MBEDTLS_MPI_CHK(derive_mpi(grp, &e, buf, blen));
+    MBEDTLS_MPI_CHK(mpi_to_words(&e, hash_words, 8));
+    MBEDTLS_MPI_CHK(mpi_to_words(d, priv_words, 8));
+
     /* Initialize hardware */
-    ret = sec_ecdsa_init(&g_ecdsa_handle, ecp_type);
-    if (ret != 0)
-        return MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
-
-    /* Convert private key to words */
-    ret = mpi_to_words(d, priv_words, 8);
-    if (ret != 0) {
-        sec_ecdsa_deinit(&g_ecdsa_handle);
-        return ret;
+    if (sec_ecdsa_init(&g_ecdsa_handle, ecp_type) != 0) {
+        ret = MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
+        goto cleanup;
     }
+    hw_ready = 1;
 
-    /* Copy hash bytes directly — PKA BigEndian mode handles byte-swap */
-    memset(hash_words, 0, sizeof(hash_words));
-    hash_len_words = (blen + 3) / 4;
-    if (hash_len_words > 8)
-        hash_len_words = 8;
-    memcpy(hash_words, buf, blen > 32 ? 32 : blen);
-
-    /* Generate random k */
-    if (f_rng != NULL) {
-        unsigned char k_bytes[32];
-        ret = f_rng(p_rng, k_bytes, 32);
-        if (ret != 0) {
-            sec_ecdsa_deinit(&g_ecdsa_handle);
-            return ret;
-        }
-        memcpy(k_words, k_bytes, 32);
-    } else {
-        sec_ecdsa_deinit(&g_ecdsa_handle);
-        return MBEDTLS_ERR_ECP_FEATURE_UNAVAILABLE;
-    }
-
-    /* Set up handle with keys */
     g_ecdsa_handle.privateKey = priv_words;
 
-    /* Perform hardware signing */
-    ret = sec_ecdsa_sign(&g_ecdsa_handle, k_words, hash_words,
-                         hash_len_words, r_words, s_words);
-    if (ret != 0) {
-        sec_ecdsa_deinit(&g_ecdsa_handle);
-        return MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
+    /* The HAL fails on a nonce that gives r = 0 or s = 0: draw a new one */
+    ret = MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
+    for (sign_tries = 0; sign_tries < 10 && ret != 0; sign_tries++) {
+        MBEDTLS_MPI_CHK(mbedtls_ecp_gen_privkey(grp, &k, f_rng, p_rng));
+        MBEDTLS_MPI_CHK(mpi_to_words(&k, k_words, 8));
+
+        ret = sec_ecdsa_sign(&g_ecdsa_handle, k_words, hash_words, 8, r_words, s_words);
+        if (ret != 0)
+            ret = MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
     }
+    if (ret != 0)
+        goto cleanup;
 
     /* Convert results back to MPIs */
-    ret = words_to_mpi(r, r_words, 8);
-    if (ret != 0) {
-        sec_ecdsa_deinit(&g_ecdsa_handle);
-        return ret;
-    }
+    MBEDTLS_MPI_CHK(words_to_mpi(r, r_words, 8));
+    MBEDTLS_MPI_CHK(words_to_mpi(s, s_words, 8));
 
-    ret = words_to_mpi(s, s_words, 8);
-    if (ret != 0) {
+cleanup:
+    if (hw_ready)
         sec_ecdsa_deinit(&g_ecdsa_handle);
-        return ret;
-    }
+    g_ecdsa_handle.privateKey = NULL;
+    mbedtls_platform_zeroize(priv_words, sizeof(priv_words));
+    mbedtls_platform_zeroize(k_words, sizeof(k_words));
+    mbedtls_mpi_free(&e);
+    mbedtls_mpi_free(&k);
 
-    sec_ecdsa_deinit(&g_ecdsa_handle);
-    return 0;
+    return ret;
 }
 #endif /* MBEDTLS_ECDSA_SIGN_ALT */
 

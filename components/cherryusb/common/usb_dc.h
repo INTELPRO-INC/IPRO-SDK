@@ -274,6 +274,13 @@ void usbd_ep_setup_dma_rx(const uint8_t ep, uint8_t dma_ch);
 void usbd_ep_dma_rx_set_raw(const uint8_t ep);
 
 /**
+ * @brief Return an OUT EP to PIO reads (undo usbd_ep_setup_dma_rx) before its
+ *        DMA channel is released.
+ * @param[in]  ep  Endpoint address
+ */
+void usbd_ep_disable_dma_rx(const uint8_t ep);
+
+/**
  * @brief USB IRQ statistics (updated in ISR, safe to read from task)
  */
 typedef struct {

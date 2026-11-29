@@ -150,6 +150,9 @@ ipro_log_level_t ipro_log_get_level(void);
 /**
  * @brief Set custom output function
  * @param func Custom output function
+ *
+ * With CONFIG_IPRO_LOG_DICT the IPRO_LOGx records do not come through here: the firmware has no
+ * format string to pass. Define ipro_log_dict_output() (ipro_log.c, weak) to send them elsewhere.
  */
 void ipro_log_set_output_func(ipro_log_output_func_t func);
 
@@ -186,6 +189,10 @@ bool ipro_log_level_enabled(ipro_log_level_t level);
 #define IPRO_LOG_FORMAT(letter, format) letter " (%u) %s: " format
 #define IPRO_LOG_SYSTEM_TIME_FORMAT(letter, format) letter " (%u) %s: " format
 
+#if defined(CONFIG_IPRO_LOG_DICT) && !defined(__cplusplus) && !defined(IPRO_LOG_DICT_DISABLE)
+// Dictionary logging: the macros below send binary records (see ipro_log_dict.h)
+#include "ipro_log_dict.h"
+#else
 // Early return macros for performance
 #define IPRO_EARLY_LOGE(tag, format, ...) do { \
     if ((1) <= CONFIG_LOG_DEFAULT_LEVEL) { \
@@ -211,6 +218,8 @@ bool ipro_log_level_enabled(ipro_log_level_t level);
     if ((5) <= CONFIG_LOG_DEFAULT_LEVEL) { \
         ipro_log_write(IPRO_LOG_LEVEL_VERBOSE, tag, format, ##__VA_ARGS__); \
     } } while(0)
+
+#endif /* CONFIG_IPRO_LOG_DICT */
 
 // Main logging macros
 #define IPRO_LOGE(tag, format, ...) IPRO_EARLY_LOGE(tag, format, ##__VA_ARGS__)

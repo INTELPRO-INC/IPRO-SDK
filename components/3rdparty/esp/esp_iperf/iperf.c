@@ -332,13 +332,12 @@ static void socket_send(int send_socket, struct sockaddr_storage dest_addr, uint
         } else {
             *pkt_id_p = htonl(pkt_cnt);   // datagrams need to be sequentially numbered
         }
-        if (pkt_cnt >= INT32_MAX) {
-            pkt_cnt = 0;
-        }
-        else {
-            pkt_cnt++;
-        }
         actual_send = sendto(send_socket, buffer, want_send, 0, (struct sockaddr *)&dest_addr, socklen);
+        /* Number only the datagrams that left: a send refused for a full queue (ENOMEM) used to take a
+         * sequence number too, and the receiver counted each such gap as a datagram lost on the air. */
+        if (actual_send == want_send) {
+            pkt_cnt = (pkt_cnt >= INT32_MAX) ? 0 : pkt_cnt + 1;
+        }
         if (actual_send != want_send) {
             if (type == IPERF_TRANS_TYPE_UDP) {
                 err = iperf_get_socket_error_code(send_socket);
@@ -440,7 +439,18 @@ static esp_err_t IRAM_ATTR iperf_run_tcp_server(void)
         memcpy(&listen_addr, &listen_addr4, sizeof(listen_addr4));
     }
 
-    client_socket = accept(listen_socket, (struct sockaddr *)&remote_addr, &addr_len);
+    /* Wait for the client in 1 s steps so `iperf -a` (iperf_stop) can end a server nobody connects to.
+     * A blocking accept() never looked at the stop flag: iperf stayed "running" until a reboot. */
+    timeout.tv_sec = 1;
+    timeout.tv_usec = 0;
+    setsockopt(listen_socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    do {
+        client_socket = accept(listen_socket, (struct sockaddr *)&remote_addr, &addr_len);
+    } while (client_socket < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && !s_iperf_ctrl.finish);
+    if (client_socket < 0 && s_iperf_ctrl.finish) {
+        ret = ESP_OK; /* stopped by iperf -a before a client came */
+        goto exit;
+    }
     ESP_GOTO_ON_FALSE((client_socket >= 0), ESP_FAIL, exit, TAG, "Unable to accept connection: errno %d", errno);
     ESP_LOGI(TAG, "accept: %s,%d\n", inet_ntoa(remote_addr.sin_addr), htons(remote_addr.sin_port));
 
@@ -496,7 +506,18 @@ static void IRAM_ATTR iperf_tcp_dual_server_task(void *pvParameters)
         memcpy(&listen_addr, &listen_addr4, sizeof(listen_addr4));
     }
 
-    client_socket = accept(listen_socket, (struct sockaddr *)&remote_addr, &addr_len);
+    /* Wait for the client in 1 s steps so `iperf -a` (iperf_stop) can end a server nobody connects to.
+     * A blocking accept() never looked at the stop flag: iperf stayed "running" until a reboot. */
+    timeout.tv_sec = 1;
+    timeout.tv_usec = 0;
+    setsockopt(listen_socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    do {
+        client_socket = accept(listen_socket, (struct sockaddr *)&remote_addr, &addr_len);
+    } while (client_socket < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && !s_iperf_ctrl.finish);
+    if (client_socket < 0 && s_iperf_ctrl.finish) {
+        ret = ESP_OK; /* stopped by iperf -a before a client came */
+        goto exit;
+    }
     ESP_GOTO_ON_FALSE((client_socket >= 0), ESP_FAIL, exit, TAG, "Unable to accept connection: errno %d", errno);
     ESP_LOGI(TAG, "accept: %s,%d\n", inet_ntoa(remote_addr.sin_addr), htons(remote_addr.sin_port));
 

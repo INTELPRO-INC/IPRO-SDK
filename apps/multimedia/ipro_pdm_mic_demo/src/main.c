@@ -46,7 +46,6 @@
 #include <compiler/common.h>
 #include <freertos_app_hooks.h>
 #include "shell.h"
-#include "hal_uart.h"
 #include "hal_gpio.h"
 #include "drv_glb.h"
 #include "ipro_log.h"
@@ -245,23 +244,8 @@ static int pdm_hw_init(void)
     s_dma_buf[0] = &s_dma_raw[0];
     s_dma_buf[1] = &s_dma_raw[FRAME_SAMPLES];
 
-    /* Allocate PSRAM recording ring (240 s). Speaker-ID + model also sit
-     * in PSRAM, so fall back to a 30 s buffer if the large ring will not fit. */
-    if (!s_rec_buf) {
-        s_rec_cap = MAX_RECORD_BYTES;
-        s_rec_buf = pvPortMalloc(s_rec_cap);
-        if (!s_rec_buf) {
-            s_rec_cap = SAMPLE_RATE * sizeof(int16_t) * 30;
-            s_rec_buf = pvPortMalloc(s_rec_cap);
-        }
-        if (!s_rec_buf) {
-            IPRO_LOGE(TAG, "PSRAM rec buf alloc failed");
-            return -1;
-        }
-        IPRO_LOGI(TAG, "Recording buffer: %p (%u KB, %lu s ring)",
-                  s_rec_buf, (unsigned)(s_rec_cap / 1024),
-                  (unsigned long)(s_rec_cap / (SAMPLE_RATE * sizeof(int16_t))));
-    }
+    /* The PSRAM recording ring is allocated later, by rec_buf_alloc(), once
+     * speaker-ID has taken its PSRAM. */
 
     IPRO_LOGI(TAG, "DMA buffers in OCRAM: %p, %p", s_dma_buf[0], s_dma_buf[1]);
 
@@ -288,6 +272,49 @@ static int pdm_hw_init(void)
 /* ===================================================================
  * Recording monitor task — handles cleanup for both shell and BLE
  * =================================================================== */
+/*
+ * PSRAM recording ring, the largest of these that fits. Speaker-ID is loaded
+ * first: it needs ~3 MB of PSRAM while loading (a 1 MB copy of mbv2.inm plus
+ * the NPU work buffer) and keeps ~2 MB, so with a model in 'mfg' the 240 s ring
+ * (7.5 MB of the ~7.6 MB PSRAM heap) no longer fits and a shorter one is used.
+ * Allocated the other way round, the 240 s ring always fit and the model never
+ * loaded (tracker/ipro7#436, Reef 2026-11-26: 90 s fits beside the model).
+ */
+static const uint16_t s_rec_ring_seconds[] = { REC_BUF_SECONDS, 120, 90, 60, 30 };
+
+/* Checked before allocating, so a size that does not fit is skipped without
+ * tripping the malloc-failed hook and its stack dump. */
+static bool heap_has_block(size_t bytes)
+{
+    HeapStats_t st;
+
+    vPortGetHeapStats(&st);
+    return st.xSizeOfLargestFreeBlockInBytes >= bytes + 64; /* heap_5 header + alignment */
+}
+
+static int rec_buf_alloc(void)
+{
+    if (s_rec_buf) {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(s_rec_ring_seconds) / sizeof(s_rec_ring_seconds[0]); i++) {
+        uint32_t cap = SAMPLE_RATE * sizeof(int16_t) * s_rec_ring_seconds[i];
+
+        if (!heap_has_block(cap)) {
+            continue;
+        }
+        s_rec_buf = pvPortMalloc(cap);
+        if (s_rec_buf) {
+            s_rec_cap = cap;
+            IPRO_LOGI(TAG, "Recording buffer: %p (%u KB, %u s ring)",
+                      s_rec_buf, (unsigned)(cap / 1024), (unsigned)s_rec_ring_seconds[i]);
+            return 0;
+        }
+    }
+    IPRO_LOGE(TAG, "PSRAM rec buf alloc failed");
+    return -1;
+}
+
 static void pdm_chunk_task(void *arg)
 {
     (void)arg;
@@ -773,7 +800,7 @@ static void main_task(void *arg)
 {
     (void)arg;
 
-    IPRO_LOGI(TAG, "PDM DMIC Recording Demo + BLE (4h / %ds PSRAM ring)",
+    IPRO_LOGI(TAG, "PDM DMIC Recording Demo + BLE (4h, PSRAM ring up to %d s)",
               REC_BUF_SECONDS);
     /* Which image this is, in the first line that matters. The EVB and EVK
      * builds differ only in pins and a polarity, are the same size, and both
@@ -812,16 +839,19 @@ static void main_task(void *arg)
         IPRO_LOGW(TAG, "speaker-ID engine not ready (flash mbv2.inm to 'mfg' partition)");
     }
 
+    /* After speaker-ID, which needs its PSRAM first (see rec_buf_alloc). */
+    if (rec_buf_alloc() != 0) {
+        IPRO_LOGE(TAG, "PDM init failed, halting");
+        vTaskDelete(NULL);
+        return;
+    }
+
     /* PDM -> DAC test path (dac_tone / pdm_play / pdm_loop) */
     extern void dac_test_init(void);
     dac_test_init();
 
-    /* Start the shell. The app previously only had the CONFIG_SHELL help text
-     * and never called this, so the commands were compiled in but nothing
-     * ever read the console. */
-#if defined(CONFIG_SHELL)
-    shell_init_with_task(UART0_INDEX);
-#endif
+    /* The shell itself is started by ipro_platform_init() in main(); the
+     * commands above are exported at link time. */
 #if defined(CONFIG_SHELL)
     IPRO_LOGI(TAG, "  pds [sec]            - sleep in PDS31, wake on GPIO7");
 #endif
@@ -833,8 +863,9 @@ static void main_task(void *arg)
 #endif
     );
 #if defined(CONFIG_SHELL)
-    IPRO_LOGI(TAG, "  pdm_rec [seconds]    - record (1-%d sec, ring %d s)",
-              MAX_RECORD_SECONDS, REC_BUF_SECONDS);
+    IPRO_LOGI(TAG, "  pdm_rec [seconds]    - record (1-%d sec, ring %lu s)",
+              MAX_RECORD_SECONDS,
+              (unsigned long)(s_rec_cap / (SAMPLE_RATE * sizeof(int16_t))));
     IPRO_LOGI(TAG, "  pdm_dump [off] [n]   - dump samples");
     IPRO_LOGI(TAG, "  pdm_stats            - show stats");
     IPRO_LOGI(TAG, "  pdm_gain <dB>        - set digital gain");

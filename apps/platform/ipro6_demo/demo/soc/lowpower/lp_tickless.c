@@ -2081,6 +2081,35 @@ static int tickless_park_ms(uint32_t ms)
 }
 
 /*
+ * Public form of tickless_park_ms() for an application that owns its own
+ * connection (apps/networking/ipro6_tls_upload_bench keeps a TLS session open
+ * through DTIM standby): no tcpdtim socket and no service task, no keepalive
+ * (so keep ms under the AP's idle deauth, ~20 s on the LAB APs). The caller's
+ * task is the one the idle hook notifies; it must not use task notifications
+ * for anything else meanwhile, and its socket should have nothing in flight.
+ * Returns 0 when ms elapsed, 1 if `lp tickless stop` ended it, -1 if tickless
+ * is already running. Returns with PS exited (PM=0), ready to transmit.
+ */
+int lp_tickless_park(uint32_t ms, uint32_t dtim_ms)
+{
+    static uint8_t s_clk_resolved;
+    int rc;
+
+    if (s_task != NULL || s_en) {
+        return -1;
+    }
+    if (!s_clk_resolved) {
+        s_clk_resolved = 1;
+        tickless_sleep_clock_resolve();
+    }
+    s_dtim_ms = dtim_ms ? dtim_ms : 100;
+    s_task = xTaskGetCurrentTaskHandle();
+    rc = tickless_park_ms(ms);
+    s_task = NULL;
+    return rc;
+}
+
+/*
  * Keepalive: prove the socket still carries traffic BOTH ways before betting
  * another standby on it, and rebuild it if not.
  *

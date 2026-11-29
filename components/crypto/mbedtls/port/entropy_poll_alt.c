@@ -4,19 +4,40 @@
 #include "hal_sec_trng.h"
 #include "hal_mtimer.h"
 
+#include <limits.h>
+
 #if defined(MBEDTLS_ENTROPY_C)
+
+#include "mbedtls/entropy.h"
+
+/* Read len bytes from the TRNG; on a TRNG failure report no output, so the
+ * entropy collector fails instead of accepting non-random bytes. */
+static int trng_entropy_poll(unsigned char *output, size_t len, size_t *olen)
+{
+    uintptr_t flag;
+    int ret;
+
+    *olen = 0;
+    if (len > INT_MAX)
+        len = INT_MAX;
+
+    flag = __irq_save();
+    ret = hal_rand_stream(output, (int)len);
+    __irq_restore(flag);
+
+    if (ret != 0)
+        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+
+    *olen = len;
+    return 0;
+}
 
 #if defined(MBEDTLS_ENTROPY_HARDWARE_ALT)
 int mbedtls_hardware_poll( void *data,
                            unsigned char *output, size_t len, size_t *olen )
 {
-    uintptr_t flag;
-    flag = __irq_save();
-    hal_rand_stream( output, len );
-    //memset(output, 0, len); /* test for ecp */
-    *olen = len;
-    __irq_restore(flag);
-    return( 0 );
+    (void)data;
+    return trng_entropy_poll(output, len, olen);
 }
 #endif
 
@@ -25,14 +46,7 @@ int mbedtls_platform_entropy_poll(void *data, unsigned char *output,
                                   size_t len, size_t *olen)
 {
     (void)data;
-    
-    // Use hardware TRNG
-    uintptr_t flag = __irq_save();
-    hal_rand_stream(output, len);
-    __irq_restore(flag);
-    
-    *olen = len;
-    return 0;
+    return trng_entropy_poll(output, len, olen);
 }
 
 // Hardclock-based entropy source (weak entropy, use with caution)

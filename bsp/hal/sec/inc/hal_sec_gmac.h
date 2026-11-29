@@ -51,6 +51,13 @@ int sec_gmac_init(void);
 /**
  * @brief Initialize GMAC handle with key
  *
+ * Writes back and invalidates the data cache over the whole handle, then
+ * clears the link configuration through its non-cacheable alias and loads the
+ * key, so a handle cleared or copied through its cacheable address beforehand
+ * is safe to start. Between sec_gmac_start() and sec_gmac_deinit() do not
+ * write the handle through its cacheable address: a dirty cache line written
+ * back later overwrites the engine state.
+ *
  * @param handle GMAC handle pointer
  * @param key 16-byte key for GHASH
  * @return 0 on success, negative on error

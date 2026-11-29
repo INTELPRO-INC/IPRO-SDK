@@ -176,6 +176,15 @@ if (CONFIG_TEST_SEC_GMAC)
     target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sec_gmac.c)
 endif()
 
+if (CONFIG_TEST_SEC_PKA)
+    target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sec_pka.c)
+endif()
+
+# Needs CONFIG_COMPONENTS_MBEDTLS_ENABLE and the CONFIG_MBEDTLS_*_USE_HW ports under test
+if (CONFIG_TEST_MBEDTLS_HW)
+    target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mbedtls_hw.c)
+endif()
+
 # =============================================================================
 # BLE Tests (TEST_GROUP_BLE)
 # =============================================================================

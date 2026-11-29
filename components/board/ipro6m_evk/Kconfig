@@ -1,0 +1,52 @@
+menu "IPRO6M EVK board library"
+
+config COMPONENTS_IPRO6M_EVK_ENABLE
+    bool "IPRO6M EVK board library (ILI9341 LCD, OV5640 camera, keys, LED)"
+    depends on IPRO6
+    default n
+    help
+      Board layer for the IPRO6M EVK V1.0: the ILI9341 2.8" panel (DBI type C, RGB565, 320x240) with
+      the same row-compositing text helpers as the IPRO7AI EVK library (evk_gfx_*), the USER and BOOT
+      keys with short / long press events, the blue LED, and the eFuse package / flash / MAC read-out.
+      One evk_begin() brings the board up. The C API follows components/board/ipro7ai_evk.
+      Raw per-app .config files do not resolve Kconfig `depends on`, so an app sets the sub-options
+      below explicitly.
+
+config IPRO6M_EVK_LCD_DBI_CLK_DIV
+    int "LCD DBI clock divider (SCL = 160 MHz / (N + 1) / 2)"
+    depends on COMPONENTS_IPRO6M_EVK_ENABLE
+    range 0 31
+    default 0
+    help
+      0 = 80 MHz SCL: 320x240 in 15 ms (63 fps), checked on the EVK V1.0. 1 = 40 MHz (32 fps), 3 = 20 MHz
+      (16 fps, the chip's reset value). The ILI9341 is rated for 10 MHz writes; pick a larger divider if a
+      panel shows noise. Unset in a raw .config means 0.
+
+config IPRO6M_EVK_CAMERA
+    bool "Camera: OV5640 -> DVP2 -> 320x180 frame buffer, 30 fps"
+    depends on COMPONENTS_IPRO6M_EVK_ENABLE
+    default n
+    help
+      evk_cam_*: XCLK, SCCB, the OV5640 720p binned window scaled to 320x180 at 30 fps, one 115 200-byte
+      frame buffer from the heap (IPRO6M has no PSRAM). YUYV by default (USB, JPEG); evk_cam_set_format()
+      RGB565 for the LCD, which then takes a frame by DMA in 12 ms with no CPU conversion and no visible
+      tearing. SW_CAM must be on CAM.
+
+config IPRO6M_EVK_JPEG
+    bool "JPEG: encode YUYV frames, decode band by band straight to the LCD"
+    depends on COMPONENTS_IPRO6M_EVK_ENABLE
+    default n
+    help
+      evk_jpeg_*: the IPRO6 MJPEG block. evk_jpeg_encode() turns a YUYV frame (the camera's) into a
+      4:2:2 JPEG; evk_jpeg_show() decodes one in 8-row bands (decoder kick mode) and sends each band to
+      the panel by DMA while the next is decoded, so no buffer holds the decoded picture. 10 KB of
+      static band buffers.
+
+config IPRO6M_EVK_SHELL
+    bool "Shell command: evk info|lcd|cam|key|led"
+    depends on COMPONENTS_IPRO6M_EVK_ENABLE && SHELL
+    default n
+    help
+      One `evk` command with sub-commands, so it cannot clash with an app's own lcd / cam commands.
+
+endmenu

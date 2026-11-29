@@ -27,3 +27,10 @@ endforeach()
 if (CONFIG_IPRO_LOG_ENABLE)
 __component_add_sources(src/ipro_log.c)
 endif()
+
+# Dictionary logging: the encoder, and a GNU build id the firmware reports so the monitor can
+# tell whether its ELF is the one on the board (the SDK linker scripts place the note in flash).
+if (CONFIG_IPRO_LOG_DICT)
+__component_add_sources(src/ipro_log_dict_enc.c)
+__component_add_link_options(-Wl,--build-id=sha1)
+endif()

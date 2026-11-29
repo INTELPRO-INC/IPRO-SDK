@@ -308,9 +308,23 @@ extern volatile uint32_t hal_lp_last_abort_irq;
  *  - hal_lp_is_fastboot_wakeup() — true on first call after wake
  *  - hal_lp_get_wake_context()   — wake_counter/reason/rtc
  *
- * @param cfg Low power config (only rtc_wakeup_en/gpio_wakeup_en/rtc_sleep_us
- *            are used; retention flags are ignored — HBN_0 has none)
- * @return Negative on error. On success NEVER RETURNS.
+ * Pin wake: HBN wakes on GPIO10..17 only (other pins of gpio_cfg->wakeup_mask
+ * are ignored), with the async form of gpio_cfg->default_trig (both edges
+ * falls back to falling) and gpio_cfg->default_res held by the HBN domain
+ * (no pull-up on GPIO17). The armed pads stay under AON control after the
+ * wake until the application clears their HBN_PAD_CTRL_0 bits.
+ *
+ * Do not use GPIO11 as an HBN wake key: it is the chip's hardware power-on
+ * pin and did not wake a Reef V4 from HBN. Use GPIO10 (verified) or
+ * GPIO12..17 (untested). GPIO11 in wakeup_mask prints a warning; with no
+ * RTC wake and no other HBN pad it is an error (-2).
+ *
+ * @param cfg Low power config (only rtc_wakeup_en/rtc_sleep_us and
+ *            gpio_wakeup_en/gpio_cfg are used; retention flags are ignored —
+ *            HBN_0 has none)
+ * @return -1 if cfg is NULL; -2 if nothing could wake the part (no RTC wake
+ *         and no pin of GPIO10, GPIO12..17 in gpio_cfg->wakeup_mask).
+ *         On success NEVER RETURNS.
  */
 int hal_lp_enter_fastboot(hal_lp_cfg_t *cfg);
 

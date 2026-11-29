@@ -517,6 +517,9 @@ if(CONFIG_IPRO_WIFI)
   zephyr_compile_definitions(FHOST_RX_BUF_CNT=${CONFIG_IPRO_WIFI_FHOST_RX_BUF_CNT})
   # MAC RX buffer 1 (WRAM); rxl_hwdesc.c only provides a default.
   zephyr_compile_definitions(RXL_BUFFER1_BYTES=${CONFIG_IPRO_WIFI_RXL_BUF1_BYTES})
+  # No buffers for raw management frames over 384 bytes (macif_fhost.c defaults to one, 1.6 KB of
+  # WRAM): the Zephyr port sends none, and with one WRAM overflowed by 1376 bytes (wifi_sta, ipro6s).
+  zephyr_compile_definitions(CFG_MGMT_LONG_CNT=0)
   # The SDK's Zephyr TCP patch (zephyr/patches.yml) is worth ~25 % of a TCP
   # download over Wi-Fi; say so when the tree lacks it.
   file(STRINGS ${ZEPHYR_BASE}/subsys/net/ip/tcp_private.h _ipro_tcp_ack_patch REGEX "rx_unacked")

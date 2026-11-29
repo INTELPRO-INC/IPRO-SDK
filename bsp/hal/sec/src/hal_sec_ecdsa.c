@@ -18,6 +18,9 @@
 
 #include "hal_sec_ecdsa.h"
 #include "drv_sec_eng.h"
+#if defined(CONFIG_FREERTOS) || defined(CONFIG_ZEPHYR)
+#include "hal_sec_trng.h"
+#endif
 
 #define ECP_SECP256R1_REG_TYPE           SEC_ENG_PKA_REG_SIZE_32
 #define ECP_SECP256R1_N_REG_INDEX        0
@@ -158,8 +161,8 @@ const uint8_t secp256k1Gx[32] ALIGN4 = {
     0x02, 0x9B, 0xFC, 0xDB, 0x2D, 0xCE, 0x28, 0xD9, 0x59, 0xF2, 0x81, 0x5B, 0x16, 0xF8, 0x17, 0x98
 };
 const uint8_t secp256k1Gy[32] ALIGN4 = {
-    0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16,
-    0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5
+    0x48, 0x3a, 0xda, 0x77, 0x26, 0xa3, 0xc4, 0x65, 0x5d, 0xa4, 0xfb, 0xfc, 0x0e, 0x11, 0x08, 0xa8,
+    0xfd, 0x17, 0xb4, 0x48, 0xa6, 0x85, 0x54, 0x19, 0x9c, 0x47, 0xd0, 0x8f, 0xfb, 0x10, 0xd4, 0xb8
 };
 const uint8_t secp256k1N[32] ALIGN4 = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
@@ -225,6 +228,28 @@ const uint8_t secp256k1_Gy[32] ALIGN4 = {
     0xcf, 0x3f, 0x85, 0x1f, 0xd4, 0xa5, 0x82, 0xd6, 0x70, 0xb6, 0xb5, 0x9a, 0xac, 0x19, 0xc1, 0x36,
     0x8d, 0xfc, 0x5d, 0x5d, 0x1f, 0x1d, 0xc6, 0x4d, 0xb1, 0x5e, 0xa6, 0xd2, 0xd3, 0xdb, 0xab, 0xe2
 };
+
+static int32_t sec_ecc_is_zero(uint8_t *a, uint32_t len);
+static int32_t sec_ecc_cmp(uint8_t *a, uint8_t *b, uint32_t len);
+
+/* Group order n of curve id (id already range-checked). */
+static const uint8_t *sec_ecc_order(uint8_t id)
+{
+    return (id == ECP_SECP256K1) ? secp256k1N : secp256r1N;
+}
+
+/* Field prime p of curve id (id already range-checked). */
+static const uint8_t *sec_ecc_prime(uint8_t id)
+{
+    return (id == ECP_SECP256K1) ? secp256k1P : secp256r1P;
+}
+
+/* 1 if the 32-byte big-endian scalar k lies in [1, n - 1]. */
+static int sec_ecc_scalar_in_range(uint8_t id, const uint32_t *k)
+{
+    return !sec_ecc_is_zero((uint8_t *)k, 32) &&
+           sec_ecc_cmp((uint8_t *)k, (uint8_t *)sec_ecc_order(id), 32) < 0;
+}
 
 static int sec_ecc_basic_parameter_cfg(uint32_t *n, uint32_t *prime_n, uint32_t *invr_n)
 {
@@ -658,9 +683,178 @@ static int sec_ecdsa_verify_point_mul(uint8_t id, const uint32_t *m)
     return 0;
 }
 
-/*cal d*G if pkX(pky)==NULL
- * cal d(bG) if pkX(pky)!=NULL */
-static int32_t sec_ecdh_get_scalar_point(uint8_t id, const uint32_t *pkX, const uint32_t *pkY, const uint32_t *private_key, const uint32_t *pRx, const uint32_t *pRy)
+/*
+ * Software mod-p arithmetic on 256-bit numbers held as eight little-endian
+ * 32-bit limbs. It only handles public values (peer points, signature r), so
+ * it need not run in constant time.
+ */
+#define SEC_ECC_LIMBS 8
+
+static void sec_ecc_limbs_from_be(uint32_t *out, const uint8_t *be)
+{
+    for (int i = 0; i < SEC_ECC_LIMBS; i++) {
+        const uint8_t *q = be + 4 * (SEC_ECC_LIMBS - 1 - i);
+        out[i] = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];
+    }
+}
+
+static void sec_ecc_limbs_to_be(uint8_t *be, const uint32_t *in)
+{
+    for (int i = 0; i < SEC_ECC_LIMBS; i++) {
+        uint8_t *q = be + 4 * (SEC_ECC_LIMBS - 1 - i);
+        q[0] = (uint8_t)(in[i] >> 24);
+        q[1] = (uint8_t)(in[i] >> 16);
+        q[2] = (uint8_t)(in[i] >> 8);
+        q[3] = (uint8_t)in[i];
+    }
+}
+
+static int sec_ecc_limbs_cmp(const uint32_t *a, const uint32_t *b)
+{
+    for (int i = SEC_ECC_LIMBS - 1; i >= 0; i--) {
+        if (a[i] != b[i]) {
+            return (a[i] > b[i]) ? 1 : -1;
+        }
+    }
+
+    return 0;
+}
+
+/* r = a + b; returns the carry out. r may alias a or b. */
+static uint32_t sec_ecc_limbs_add(uint32_t *r, const uint32_t *a, const uint32_t *b)
+{
+    uint64_t carry = 0;
+
+    for (int i = 0; i < SEC_ECC_LIMBS; i++) {
+        uint64_t t = (uint64_t)a[i] + b[i] + carry;
+        r[i] = (uint32_t)t;
+        carry = t >> 32;
+    }
+
+    return (uint32_t)carry;
+}
+
+/* r = a - b; returns the borrow out. r may alias a or b. */
+static uint32_t sec_ecc_limbs_sub(uint32_t *r, const uint32_t *a, const uint32_t *b)
+{
+    uint64_t borrow = 0;
+
+    for (int i = 0; i < SEC_ECC_LIMBS; i++) {
+        uint64_t t = (uint64_t)a[i] - b[i] - borrow;
+        r[i] = (uint32_t)t;
+        borrow = t >> 63;
+    }
+
+    return (uint32_t)borrow;
+}
+
+/* r = (a + b) mod p for a, b < p */
+static void sec_ecc_mod_add(uint32_t *r, const uint32_t *a, const uint32_t *b, const uint32_t *p)
+{
+    if (sec_ecc_limbs_add(r, a, b) || sec_ecc_limbs_cmp(r, p) >= 0) {
+        sec_ecc_limbs_sub(r, r, p);
+    }
+}
+
+/* r = (a - b) mod p for a, b < p */
+static void sec_ecc_mod_sub(uint32_t *r, const uint32_t *a, const uint32_t *b, const uint32_t *p)
+{
+    if (sec_ecc_limbs_sub(r, a, b)) {
+        sec_ecc_limbs_add(r, r, p);
+    }
+}
+
+/* r = (a * b) mod p for a, b < p: schoolbook product, bit-serial reduction */
+static void sec_ecc_mod_mul(uint32_t *r, const uint32_t *a, const uint32_t *b, const uint32_t *p)
+{
+    uint32_t prod[2 * SEC_ECC_LIMBS] = { 0 };
+    uint32_t acc[SEC_ECC_LIMBS] = { 0 };
+
+    for (int i = 0; i < SEC_ECC_LIMBS; i++) {
+        uint64_t carry = 0;
+
+        for (int j = 0; j < SEC_ECC_LIMBS; j++) {
+            uint64_t t = (uint64_t)a[i] * b[j] + prod[i + j] + carry;
+            prod[i + j] = (uint32_t)t;
+            carry = t >> 32;
+        }
+
+        prod[i + SEC_ECC_LIMBS] = (uint32_t)carry;
+    }
+
+    /* acc < p before each step, so 2 * acc + bit < 2p: one subtraction
+     * brings it back. 'top' is the bit shifted out of the 256-bit acc. */
+    for (int bit = 2 * SEC_ECC_LIMBS * 32 - 1; bit >= 0; bit--) {
+        uint32_t top = acc[SEC_ECC_LIMBS - 1] >> 31;
+
+        for (int k = SEC_ECC_LIMBS - 1; k > 0; k--) {
+            acc[k] = (acc[k] << 1) | (acc[k - 1] >> 31);
+        }
+
+        acc[0] = (acc[0] << 1) | ((prod[bit / 32] >> (bit % 32)) & 1);
+
+        if (top || sec_ecc_limbs_cmp(acc, p) >= 0) {
+            sec_ecc_limbs_sub(acc, acc, p);
+        }
+    }
+
+    memcpy(r, acc, sizeof(acc));
+}
+
+/*
+ * 1 if (x, y) is a point of curve id: x, y < p and y^2 = x^3 + a*x + b mod p.
+ * Both curves have cofactor 1, so such a point lies in the group of order n.
+ */
+static int sec_ecc_point_on_curve(uint8_t id, const uint32_t *x_be, const uint32_t *y_be)
+{
+    uint32_t p[SEC_ECC_LIMBS], x[SEC_ECC_LIMBS], y[SEC_ECC_LIMBS];
+    uint32_t lhs[SEC_ECC_LIMBS], rhs[SEC_ECC_LIMBS], t[SEC_ECC_LIMBS];
+
+    sec_ecc_limbs_from_be(p, sec_ecc_prime(id));
+    sec_ecc_limbs_from_be(x, (const uint8_t *)x_be);
+    sec_ecc_limbs_from_be(y, (const uint8_t *)y_be);
+
+    if (sec_ecc_limbs_cmp(x, p) >= 0 || sec_ecc_limbs_cmp(y, p) >= 0) {
+        return 0;
+    }
+
+    sec_ecc_mod_mul(lhs, y, y, p);
+    sec_ecc_mod_mul(t, x, x, p);
+    sec_ecc_mod_mul(rhs, t, x, p);
+
+    if (id == ECP_SECP256R1) {
+        /* a = -3; secp256k1 has a = 0 */
+        sec_ecc_mod_add(t, x, x, p);
+        sec_ecc_mod_add(t, t, x, p);
+        sec_ecc_mod_sub(rhs, rhs, t, p);
+    }
+
+    sec_ecc_limbs_from_be(t, (id == ECP_SECP256K1) ? secp256k1B : secp256r1B);
+    sec_ecc_mod_add(rhs, rhs, t, p);
+
+    return sec_ecc_limbs_cmp(lhs, rhs) == 0;
+}
+
+/* a = a mod m for a < 2m (32-byte big-endian values) */
+static void sec_ecc_reduce_once(uint32_t *a_be, const uint8_t *m_be)
+{
+    uint32_t a[SEC_ECC_LIMBS], m[SEC_ECC_LIMBS];
+
+    sec_ecc_limbs_from_be(a, (const uint8_t *)a_be);
+    sec_ecc_limbs_from_be(m, m_be);
+
+    if (sec_ecc_limbs_cmp(a, m) >= 0) {
+        sec_ecc_limbs_sub(a, a, m);
+        sec_ecc_limbs_to_be((uint8_t *)a_be, a);
+    }
+}
+
+/*
+ * Affine (pRx, pRy) = d * G if pkX/pkY are NULL, d * (pkX, pkY) otherwise,
+ * with d = private_key in [1, n - 1]. The peer point must lie on the curve.
+ * Outputs are reduced mod p.
+ */
+static int32_t sec_ecdh_get_scalar_point(uint8_t id, const uint32_t *pkX, const uint32_t *pkY, const uint32_t *private_key, uint32_t *pRx, uint32_t *pRy)
 {
 #ifdef ECDSA_DBG
     uint32_t pk_z[8];
@@ -671,7 +865,17 @@ static int32_t sec_ecdh_get_scalar_point(uint8_t id, const uint32_t *pkX, const 
     }
 
     /* Pointer check */
-    if (private_key == NULL) {
+    if (private_key == NULL || pRx == NULL || pRy == NULL || (pkX == NULL) != (pkY == NULL)) {
+        return -1;
+    }
+
+    if (!sec_ecc_scalar_in_range(id, private_key)) {
+        return -1;
+    }
+
+    /* An off-curve peer point would make the result a multiple of a point
+     * on another curve of small order (invalid-curve attack). */
+    if (pkX != NULL && !sec_ecc_point_on_curve(id, pkX, pkY)) {
         return -1;
     }
 
@@ -760,7 +964,10 @@ static int32_t sec_ecdh_get_scalar_point(uint8_t id, const uint32_t *pkX, const 
     /* Clear temp register since it's used in point-mul*/
     Sec_Eng_PKA_CREG(ECP_SECP256R1_LT_REG_TYPE, 7, ECP_SECP256R1_SIZE / 4, 1);
 
-    sec_ecdsa_verify_point_mul(id, private_key);
+    if (sec_ecdsa_verify_point_mul(id, private_key) != 0) {
+        Sec_Eng_PKA_Reset(); /* do not leave key-derived values in the PKA */
+        return -1;
+    }
     //get bar_u1_x
     Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 2, (uint32_t *)pRx, ECP_SECP256R1_SIZE / 4);
 #ifdef ECDSA_DBG
@@ -804,30 +1011,19 @@ static int32_t sec_ecdh_get_scalar_point(uint8_t id, const uint32_t *pkX, const 
     //PKA_MONT2GF(3, 2,3, 5,3, 6);
     Sec_Eng_PKA_Mont2GF(ECP_SECP256R1_REG_TYPE, 2, ECP_SECP256R1_REG_TYPE, 5, ECP_SECP256R1_REG_TYPE, 6,
                         ECP_SECP256R1_LT_REG_TYPE, ECP_SECP256R1_LT_REG_INDEX, ECP_SECP256R1_REG_TYPE, 0);
-    Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 2, (uint32_t *)pRx, ECP_SECP256R1_SIZE / 4);
 #ifdef ECDSA_DBG
+    Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 2, (uint32_t *)pRx, ECP_SECP256R1_SIZE / 4);
     printf("R.x=\r\n");
     platform_dump(pRx, ECP_SECP256R1_SIZE);
 #endif
-    if (id == ECP_SECP256R1) {
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (uint32_t *)secp256r1N, ECP_SECP256R1_SIZE / 4, 0);
-    } else if (id == ECP_SECP256K1) {
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (uint32_t *)secp256k1N, ECP_SECP256R1_SIZE / 4, 0);
-    }
-
+    /* Canonical coordinate in [0, p - 1]; register 0 still holds p. */
     Sec_Eng_PKA_MREM(ECP_SECP256R1_REG_TYPE, 2, ECP_SECP256R1_REG_TYPE, 2,
-                     ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, 1);
+                     ECP_SECP256R1_REG_TYPE, 0, 1);
     Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 2, (uint32_t *)pRx, ECP_SECP256R1_SIZE / 4);
 #ifdef ECDSA_DBG
-    printf("R.x%n=\r\n");
+    printf("R.x%%p=\r\n");
     platform_dump(pRx, ECP_SECP256R1_SIZE);
 #endif
-    if (id == ECP_SECP256R1) {
-        /*after %n,re write p*/
-        Sec_Eng_PKA_Write_Data(SEC_ENG_PKA_REG_SIZE_32, 0, (uint32_t *)secp256r1P, ECP_SECP256R1_SIZE / 4, 0);
-    } else if (id == ECP_SECP256K1) {
-        Sec_Eng_PKA_Write_Data(SEC_ENG_PKA_REG_SIZE_32, 0, (uint32_t *)secp256k1P, ECP_SECP256R1_SIZE / 4, 0);
-    }
 
     //get R.y
     //R.z ^ -1
@@ -854,21 +1050,16 @@ static int32_t sec_ecdh_get_scalar_point(uint8_t id, const uint32_t *pkX, const 
     //PKA_MONT2GF(3, 2,3, 5,3, 6);
     Sec_Eng_PKA_Mont2GF(ECP_SECP256R1_REG_TYPE, 3, ECP_SECP256R1_REG_TYPE, 5, ECP_SECP256R1_REG_TYPE, 6,
                         ECP_SECP256R1_LT_REG_TYPE, ECP_SECP256R1_LT_REG_INDEX, ECP_SECP256R1_REG_TYPE, 0);
-    Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 3, (uint32_t *)pRy, ECP_SECP256R1_SIZE / 4);
 #ifdef ECDSA_DBG
+    Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 3, (uint32_t *)pRy, ECP_SECP256R1_SIZE / 4);
     printf("R.y=\r\n");
     platform_dump(pRy, ECP_SECP256R1_SIZE);
 #endif
-    if (id == ECP_SECP256R1) {
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (uint32_t *)secp256r1N, ECP_SECP256R1_SIZE / 4, 0);
-    } else if (id == ECP_SECP256K1) {
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (uint32_t *)secp256k1N, ECP_SECP256R1_SIZE / 4, 0);
-    }
     Sec_Eng_PKA_MREM(ECP_SECP256R1_REG_TYPE, 3, ECP_SECP256R1_REG_TYPE, 3,
-                     ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, 1);
+                     ECP_SECP256R1_REG_TYPE, 0, 1);
     Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 3, (uint32_t *)pRy, ECP_SECP256R1_SIZE / 4);
 #ifdef ECDSA_DBG
-    printf("R.y%n=\r\n");
+    printf("R.y%%p=\r\n");
     platform_dump(pRy, ECP_SECP256R1_SIZE);
 #endif
     return 0;
@@ -1286,17 +1477,65 @@ int sec_ecdsa_verify(sec_ecdsa_handle_t *handle, const uint32_t *hash, uint32_t 
     return 0;
 }
 
+/* Clear secret material; the volatile store is not optimised away. */
+static void sec_ecc_wipe(void *buf, uint32_t len)
+{
+    volatile uint8_t *p = (volatile uint8_t *)buf;
+
+    while (len--) {
+        *p++ = 0;
+    }
+}
+
+/* Draw a scalar in [1, n - 1] of curve id from the TRNG. */
+static int sec_ecc_get_scalar(uint8_t id, uint32_t *k)
+{
+    uint32_t maxTry = 100;
+
+    while (maxTry--) {
+        if (sec_ecc_get_random_value(k, (uint32_t *)sec_ecc_order(id), 32) != 0) {
+            return -1;
+        }
+
+        if (!sec_ecc_is_zero((uint8_t *)k, 32)) {
+            return 0;
+        }
+    }
+
+    return -1;
+}
+
 int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const uint32_t *hash, uint32_t hashLenInWord, uint32_t *r, uint32_t *s)
 {
     uint32_t k[8];
+    uint32_t e[8] = { 0 };
     uint32_t Rx[8];
     uint32_t Ry[8];
     uint32_t KInvert[8];
     uint32_t maxTry1 = 100;
+    const uint8_t *order;
+    int ret = -1;
 
     /* Pointer check */
-    if (handle->privateKey == NULL || hash == NULL || r == NULL || s == NULL) {
+    if (handle == NULL || handle->ecpId >= ECP_TYPE_MAX || handle->privateKey == NULL ||
+        hash == NULL || hashLenInWord == 0 || r == NULL || s == NULL) {
         return -1;
+    }
+
+    if (!sec_ecc_scalar_in_range(handle->ecpId, handle->privateKey) ||
+        (random_k != NULL && !sec_ecc_scalar_in_range(handle->ecpId, random_k))) {
+        return -1;
+    }
+
+    order = sec_ecc_order(handle->ecpId);
+
+    /* e from the digest (SEC 1, 4.1.3 step 5): a digest shorter than the
+     * 256-bit order is the low-order end of e, a longer one keeps its
+     * leading 256 bits. */
+    if (hashLenInWord >= 8) {
+        memcpy(e, hash, 32);
+    } else {
+        memcpy(e + (8 - hashLenInWord), hash, hashLenInWord * 4);
     }
 
     Sec_Eng_PKA_Reset();
@@ -1306,8 +1545,8 @@ int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const u
     while (maxTry1--) {
         /* step 1 ,get random k*/
         if (random_k == NULL) {
-            if (sec_ecc_get_random_value(k, (uint32_t *)secp256r1N, 32) < 0) {
-                return -1;
+            if (sec_ecc_get_scalar(handle->ecpId, k) != 0) {
+                goto out;
             }
         } else {
             memcpy(k, random_k, 32);
@@ -1319,11 +1558,17 @@ int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const u
 #endif
 
         /*step 2, calc R=kG*/
-        if (sec_ecdsa_get_public_key(handle, k, Rx, Ry) < 0) {
-            return -1;
+        if (sec_ecdsa_get_public_key(handle, k, Rx, Ry) != 0) {
+            goto out;
         }
 
+        /* r = R.x mod n; R.x < p < 2n on both curves */
+        sec_ecc_reduce_once(Rx, order);
+
         if (sec_ecc_is_zero((uint8_t *)Rx, 32)) {
+            if (random_k != NULL) {
+                goto out; /* the same k gives the same r again */
+            }
             continue;
         }
 
@@ -1335,7 +1580,7 @@ int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const u
         sec_ecc_basic_parameter_init(handle->ecpId);
         /* step 3,get k^-1*/
         Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, 5, (uint32_t *)k, ECP_SECP256R1_SIZE / 4, 0);
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (uint32_t *)secp256r1N, ECP_SECP256R1_SIZE / 4, 0);
+        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (const uint32_t *)order, ECP_SECP256R1_SIZE / 4, 0);
         /* Change k to Mont domain */
         /* Clear register for ECP_SECP256R1_LT_REG_INDEX*/
         Sec_Eng_PKA_CREG(ECP_SECP256R1_REG_TYPE, 2 * ECP_SECP256R1_LT_REG_INDEX - 1, ECP_SECP256R1_SIZE / 4, 1);
@@ -1379,7 +1624,7 @@ int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const u
 #endif
 
         /* Step 5,e+r*d   ((e + r * d) / k) */
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, 5, (uint32_t *)hash, ECP_SECP256R1_SIZE / 4, 0);
+        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, 5, e, ECP_SECP256R1_SIZE / 4, 0);
         Sec_Eng_PKA_LADD(ECP_SECP256R1_SLT_REG_TYPE, ECP_SECP256R1_SLT_REG_INDEX, ECP_SECP256R1_SLT_REG_TYPE, ECP_SECP256R1_SLT_REG_INDEX,
                          ECP_SECP256R1_REG_TYPE, 5, 1);
 #ifdef ECDSA_DBG
@@ -1398,7 +1643,7 @@ int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const u
         platform_dump(pka_tmp, ECP_SECP256R1_SIZE * 2);
 #endif
         /*N write only this time,add following operation will not change this register*/
-        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (uint32_t *)secp256r1N, ECP_SECP256R1_SIZE / 4, 0);
+        Sec_Eng_PKA_Write_Data(ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, (const uint32_t *)order, ECP_SECP256R1_SIZE / 4, 0);
         Sec_Eng_PKA_MREM(ECP_SECP256R1_REG_TYPE, 4, ECP_SECP256R1_SLT_REG_TYPE, ECP_SECP256R1_SLT_REG_INDEX,
                          ECP_SECP256R1_REG_TYPE, ECP_SECP256R1_N_REG_INDEX, 1);
         Sec_Eng_PKA_Read_Data(ECP_SECP256R1_REG_TYPE, 4, (uint32_t *)s, ECP_SECP256R1_SIZE / 4);
@@ -1409,38 +1654,107 @@ int sec_ecdsa_sign(sec_ecdsa_handle_t *handle, const uint32_t *random_k, const u
 
         /* Check s zero*/
         if (sec_ecc_is_zero((uint8_t *)s, 32)) {
+            if (random_k != NULL) {
+                goto out;
+            }
             continue;
         }
 
-        return 0;
+        ret = 0;
+        break;
     }
 
-    return -1;
+out:
+    /* k and k^-1 reveal the private key together with (r, s) */
+    sec_ecc_wipe(k, sizeof(k));
+    sec_ecc_wipe(KInvert, sizeof(KInvert));
+    sec_ecc_wipe(e, sizeof(e));
+    return ret;
 }
 
 int sec_ecdsa_get_private_key(sec_ecdsa_handle_t *handle, uint32_t *private_key)
 {
-    if (sec_ecc_get_random_value(private_key, (uint32_t *)secp256r1N, 32) < 0) {
+    /* A NULL handle keeps the old behaviour of a P-256 key. */
+    uint8_t id = (handle != NULL) ? handle->ecpId : ECP_SECP256R1;
+
+    if (private_key == NULL || id >= ECP_TYPE_MAX) {
         return -1;
     }
 
-    return 0;
+    return sec_ecc_get_scalar(id, private_key);
 }
 
-int sec_ecdsa_get_public_key(sec_ecdsa_handle_t *handle, const uint32_t *private_key, const uint32_t *pRx, const uint32_t *pRy)
+int sec_ecdsa_get_public_key(sec_ecdsa_handle_t *handle, const uint32_t *private_key, uint32_t *pRx, uint32_t *pRy)
 {
+    if (handle == NULL) {
+        return -1;
+    }
+
     return sec_ecdh_get_scalar_point(handle->ecpId, NULL, NULL, private_key, pRx, pRy);
+}
+
+/* Re-arm a TRNG that stopped producing output, as hal_sec_trng.c does. */
+static void sec_ecc_trng_restart(void)
+{
+#if defined(CONFIG_FREERTOS) || defined(CONFIG_ZEPHYR)
+    hal_sec_trng_init(); /* also selects the IPRO7 entropy ring oscillators */
+#else
+    Sec_Eng_Trng_Enable();
+#endif
+}
+
+/*
+ * Fill out with TRNG output, one 32-byte block at a time. Sec_Eng_Trng_Read()
+ * returns SUCCESS (0) or TIMEOUT. A TRNG whose enable bit was cleared, for
+ * example by a PDS power cycle of the security engine, still reports SUCCESS
+ * but delivers all-zero blocks. Either failure re-arms the TRNG once; a
+ * second failure is reported.
+ */
+static int sec_ecc_trng_read(uint8_t *out, uint32_t size)
+{
+    uint8_t block[32];
+    uint32_t done = 0;
+    int ret = 0;
+
+    while (done < size) {
+        uint32_t len = size - done;
+        int ok = 0;
+
+        for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+            if (attempt > 0) {
+                sec_ecc_trng_restart();
+            }
+
+            ok = (Sec_Eng_Trng_Read(block) == SUCCESS) && !sec_ecc_is_zero(block, sizeof(block));
+        }
+
+        if (!ok) {
+            ret = -1;
+            break;
+        }
+
+        if (len > sizeof(block)) {
+            len = sizeof(block);
+        }
+
+        memcpy(out + done, block, len);
+        done += len;
+    }
+
+    memset(block, 0, sizeof(block));
+    return ret;
 }
 
 int sec_ecc_get_random_value(uint32_t *randomData, uint32_t *maxRef, uint32_t size)
 {
     uint32_t maxTry = 100;
-    int32_t ret = 0;
+
+    if (randomData == NULL || size == 0) {
+        return -1;
+    }
 
     while (maxTry--) {
-        ret = Sec_Eng_Trng_Get_Random((uint8_t *)randomData, size);
-
-        if (ret < 0) {
+        if (sec_ecc_trng_read((uint8_t *)randomData, size) != 0) {
             return -1;
         }
 
@@ -1489,12 +1803,21 @@ int sec_ecdh_deinit(sec_ecdh_handle_t *handle)
     return 0;
 }
 
-int sec_ecdh_get_encrypt_key(sec_ecdh_handle_t *handle, const uint32_t *pkX, const uint32_t *pkY, const uint32_t *private_key, const uint32_t *pRx, const uint32_t *pRy)
+int sec_ecdh_get_encrypt_key(sec_ecdh_handle_t *handle, const uint32_t *pkX, const uint32_t *pkY, const uint32_t *private_key, uint32_t *pRx, uint32_t *pRy)
 {
+    /* A missing peer point must not fall back to d * G (the own public key). */
+    if (handle == NULL || pkX == NULL || pkY == NULL) {
+        return -1;
+    }
+
     return sec_ecdh_get_scalar_point(handle->ecpId, pkX, pkY, private_key, pRx, pRy);
 }
 
-int sec_ecdh_get_public_key(sec_ecdh_handle_t *handle, const uint32_t *private_key, const uint32_t *pRx, const uint32_t *pRy)
+int sec_ecdh_get_public_key(sec_ecdh_handle_t *handle, const uint32_t *private_key, uint32_t *pRx, uint32_t *pRy)
 {
+    if (handle == NULL) {
+        return -1;
+    }
+
     return sec_ecdh_get_scalar_point(handle->ecpId, NULL, NULL, private_key, pRx, pRy);
 }

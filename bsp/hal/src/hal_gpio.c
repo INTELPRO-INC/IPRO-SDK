@@ -33,7 +33,10 @@ static slist_t gpio_int_head = SLIST_OBJECT_INIT(gpio_int_head);
 void gpio_set_mode(uint32_t pin, uint32_t mode)
 {
     int int_mode_configured = 0;
-    GLB_GPIO_Cfg_Type gpio_cfg;
+    /* Zero-init: on IPRO6 GLB_GPIO_Init() writes cfg->outputMode into the pad's
+     * MODE field (bits 30-31). A stack leftover there puts the pad in set/clr
+     * mode, where gpio_write() (bit 24) has no effect. */
+    GLB_GPIO_Cfg_Type gpio_cfg = {0};
 
     gpio_cfg.gpioFun = GPIO_FUN_GPIO;
     gpio_cfg.gpioPin = pin;

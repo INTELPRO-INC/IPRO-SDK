@@ -916,6 +916,14 @@ int vsprintf(char *buffer, const char *format, va_list ap)
 	return vsnprintf(buffer, sizeof(string) - 32, format, ap);
 }
 
+#if defined(CONFIG_IPRO_LOG_DICT) && !defined(NEWLIBC_CONSOLE_GUARD_ON)
+/* Dictionary logging: vprint and newlibc_console_write_raw share the reentrancy flag below, so a
+ * binary log record and printf text never splice into each other (each drops the other's
+ * reentrant call, as vprint always did with itself). */
+static volatile uint8_t console_busy = 0;
+#define VPRINT_BUSY console_busy
+#endif
+
 void vprint(const char *fmt, va_list argp)
 {
 #ifdef NEWLIBC_CONSOLE_GUARD_ON
@@ -932,10 +940,13 @@ void vprint(const char *fmt, va_list argp)
      * removing this guard drops stack_wifi bring-up back to 0/20 with the flood
      * reappearing at the MAC-active [APP] event even when the bus no longer hangs.)
      */
+#ifndef VPRINT_BUSY
     static volatile uint8_t busy = 0;
-    if (busy)
+#define VPRINT_BUSY busy
+#endif
+    if (VPRINT_BUSY)
         return;
-    busy = 1;
+    VPRINT_BUSY = 1;
 #endif
 
     if (sys_log_all_enable) {
@@ -965,7 +976,7 @@ void vprint(const char *fmt, va_list argp)
 #ifdef NEWLIBC_CONSOLE_GUARD_ON
     newlibc_console_leave(token);
 #else
-    busy = 0;
+    VPRINT_BUSY = 0;
 #endif
 }
 
@@ -1004,6 +1015,42 @@ int puts(const char *s)
 #endif
     return counter;
 }
+
+#if defined(CONFIG_IPRO_LOG_DICT)
+/*
+ * Dictionary log records (CONFIG_IPRO_LOG_DICT, ipro_log_dict_enc.h): binary, so written as they are
+ * -- no LF -> CRLF -- and in one call, under vprint's lock so printf text cannot land inside one.
+ * UART only: the USB console mirror expands LF itself and would break the record's CRC; under
+ * semihosting nothing is written. Returns the bytes written: 0 when the record was dropped.
+ */
+int newlibc_console_write_raw(const void *buf, uint32_t len)
+{
+    int written = 0;
+#ifdef NEWLIBC_CONSOLE_GUARD_ON
+    enum console_guard_token token = newlibc_console_enter();
+    if (token == CONSOLE_GUARD_DROP) return 0;
+#else
+    if (console_busy)
+        return 0;
+    console_busy = 1;
+#endif
+    if (sys_log_all_enable) {
+#if !defined(DISABLE_PRINT) && !defined(CONFIG_SEMIHOSTING_PRINTF)
+        uart_write(debug_uart_id, buf, len);
+        written = (int)len;
+#else
+        (void)buf;
+        (void)len;
+#endif
+    }
+#ifdef NEWLIBC_CONSOLE_GUARD_ON
+    newlibc_console_leave(token);
+#else
+    console_busy = 0;
+#endif
+    return written;
+}
+#endif /* CONFIG_IPRO_LOG_DICT */
 
 //int puts(const char *fmt) __attribute__((alias("platform_printf")));
 //int printf(const char *fmt, ...) __attribute__((alias("platform_printf")));

@@ -1,0 +1,58 @@
+menu "IPRO NOW (connectionless Wi-Fi link between IPRO6 boards)"
+
+config COMPONENTS_IPRO_NOW_ENABLE
+    bool "IPRO NOW"
+    depends on IPRO6 && WIFI6 && FREERTOS
+    default n
+    help
+      Data between IPRO6 boards over Wi-Fi with no access point and no
+      association (ipro_now.h): unicast vendor action
+      frames on one channel, acknowledged and retried by the MAC, up to
+      1480 bytes each. About 24 Mbit/s between two IPRO6M EVKs at HT
+      MCS7 with 4 frames in flight on a quiet channel.
+
+      The station interface must be running and not connected. Set
+      CONFIG_WIFI_RAW_LONG_CNT (frames in flight, e.g. 4) and
+      CONFIG_WIFI_RAW_TXFRAME_CNT (e.g. 6) as well; per-app .config
+      files do not resolve `depends on`.
+
+config IPRO_NOW_SHELL
+    bool "`inow` shell command"
+    depends on COMPONENTS_IPRO_NOW_ENABLE && SHELL
+    default n
+    help
+      Bring IPRO NOW up from the shell and measure it between two boards:
+      inow init / peer add / send / stat / survey. Define
+      ipro_now_shell_wifi_start() in the application to have `inow init`
+      start Wi-Fi.
+
+config IPRO_NOW_TX_OFFSET_10
+    int "Digital TX gain step at 10 MHz, quarter dB"
+    depends on COMPONENTS_IPRO_NOW_ENABLE
+    range -48 24
+    default -6
+    help
+      Set by ipro_now_init(). -6 puts out what 20 MHz does by the RSSI
+      at another board; the RF code's own step is -12. Not set in a
+      .config: -6.
+
+config IPRO_NOW_TX_OFFSET_5
+    int "Digital TX gain step at 5 MHz, quarter dB"
+    depends on COMPONENTS_IPRO_NOW_ENABLE
+    range -48 24
+    default 0
+    help
+      Set by ipro_now_init(). 0 puts out what 20 MHz does by the RSSI at
+      another board (the RF code's own -24 came out about 5 dB below),
+      so the power density is 6 dB above 20 MHz's: check the market's
+      limit. Not set in a .config: 0.
+
+config IPRO_NOW_TASK_PRIORITY
+    int "Priority of the IPRO NOW service task"
+    depends on COMPONENTS_IPRO_NOW_ENABLE
+    default 10
+    help
+      The task that renews the channel, sends hellos and moves the
+      receiver gain. Keep it below the Wi-Fi task (27).
+
+endmenu

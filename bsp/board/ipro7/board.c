@@ -330,6 +330,21 @@ static void board_power_init(void) {
 #endif
 }
 
+#if defined(CONFIG_IPRO7AI_REEF)
+/* Reef SW5 is on GPIO11, the chip's HBN wake pad, which has a hardware pull
+ * of its own (HBN_IRQ_MODE.reg_en_hw_pu_pd). The pure-DCDC boot bounce sets
+ * that bit to enter HBN, and so does any HBN sleep; it lives in the always-on
+ * domain, so it outlasts every warm reset. While it is set it overrides the
+ * GLB pull the key driver programs and GPIO11 reads stuck - low on one
+ * IPRO7AI, high on another (first V4 boards, 2026-11-12). Nothing needs it
+ * outside HBN entry, and every HBN entry path sets it again itself. Kept to
+ * the Reef: whether other boards' PDS wake relies on it is not verified. */
+static void board_reef_release_wake_pad(void)
+{
+    HBN_Hw_Pu_Pd_Cfg(0);
+}
+#endif
+
 void board_init(void) {
     board_power_init();
     board_em_init();
@@ -338,16 +353,22 @@ void board_init(void) {
 #if defined(CONFIG_IPRO7_XTAL_CAPCODE) && (CONFIG_IPRO7_XTAL_CAPCODE > 0)
     board_xtal_capcode_init();
 #endif
+#if defined(CONFIG_IPRO7AI_REEF)
+    board_reef_release_wake_pad();
+#endif
 }
 
 int board_get_debug_uart_index(void) { return UART0_INDEX; }
 
 /* The 32 kHz source this board declares (BOARD_CLK_32K_SOURCE_MACRO): HBN_32K_RC (0) or HBN_32K_XTAL
  * (1); -1 when the board config does not say (FPGA). The BLE controller is prebuilt for every board
- * and asks here at run time instead of probing for a crystal (ipro_ble_ctlr_lowpower_init). */
+ * and asks here at run time instead of probing for a crystal (ipro_ble_ctlr_lowpower_init).
+ * CONFIG_BOARD_CLK_32K_XTAL: a board built from a shared RC32K header that does carry the crystal. */
 int board_get_32k_source(void)
 {
-#if defined(BOARD_CLK_32K_SOURCE_MACRO)
+#if defined(CONFIG_BOARD_CLK_32K_XTAL)
+    return (int)HBN_32K_XTAL;
+#elif defined(BOARD_CLK_32K_SOURCE_MACRO)
     return (int)BOARD_CLK_32K_SOURCE_MACRO;
 #else
     return -1;

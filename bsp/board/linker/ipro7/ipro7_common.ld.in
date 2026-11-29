@@ -63,6 +63,11 @@ SECTIONS
     *(.gnu.linkonce.r.*)
     /* below sections are used for rt-thread */
     . = ALIGN(4);
+    /* CONFIG_IPRO_LOG_DICT links with --build-id: the note lands here, in flash, so the firmware
+     * can tell a monitor which ELF it came from. Empty (no bytes) in every other build. */
+    __ipro_build_id_start = .;
+    KEEP(*(.note.gnu.build-id))
+    __ipro_build_id_end = .;
     __rt_init_start = .;
     KEEP(*(SORT(.rti_fn*)))
     __rt_init_end = .;
@@ -436,4 +441,11 @@ SECTIONS
 
   /* EM size */
   PROVIDE(__LD_CONFIG_EM_SEL = __EM_SIZE);
+
+  /* CONFIG_IPRO_LOG_DICT: the IPRO_LOGx format strings. Not loaded (INFO): they stay in the ELF,
+   * where the monitor reads them; a string's offset here is its id on the wire. */
+  .ipro_logfmt 0 (INFO) :
+  {
+    KEEP(*(.ipro_logfmt))
+  }
 }

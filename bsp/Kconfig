@@ -72,6 +72,20 @@ config IPRO7_XTAL_CAPCODE
       Each RF init (BLE, 802.15.4, PDS RF restore) loads it again. It is a
       board-class value: production units still need a per-unit eFuse trim.
 
+config BOARD_CLK_32K_XTAL
+    bool "The board has a 32.768 kHz crystal (XTAL32K on GPIO18/19)"
+    depends on IPRO7
+    default n
+    help
+      Overrides the RC32K that the shared board header declares
+      (BOARD_CLK_32K_SOURCE_MACRO) for a board built from it that does carry
+      the crystal, for example a product board built with the EVB header.
+      board_get_32k_source() then says XTAL: the BLE controller qualifies
+      the crystal against the 32 MHz one at boot (about 2.5 s) and sleeps on
+      it, publishing its measured accuracy (50 ppm floor) instead of the
+      500 ppm an RC32K needs, and falls back to calibrated RC32K if it does
+      not oscillate. Leave IPRO_BLE_CTLR_32K_FORCE_RC32K unset with it.
+
 config CHIP
     string
     default "IPRO7" if IPRO7

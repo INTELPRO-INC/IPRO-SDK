@@ -19,6 +19,11 @@
  * stay untouched; incoming packets are read into a scratch buffer and
  * discarded. Wiring it to the DAC would be a separate change.
  *
+ * USB interrupt context: cherryusb calls the event handler and
+ * usbd_audio_open()/usbd_audio_close() from the USB interrupt. This app logs
+ * through a mutex (CONFIG_LOG_USE_MUTEX), so those callbacks only record what
+ * happened; the uac task logs it and starts or stops the capture.
+ *
  * Shell: uac on | off | stat
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -217,6 +222,8 @@ static int16_t stereo_frame[AUDIO_SAMPLES_PER_MS * 2]; /* 1ms stereo data (inter
 static volatile bool     uac_enabled;      /* shell `uac on` latched */
 static volatile uint32_t uac_overflow;     /* frames dropped: USB not draining */
 static volatile uint32_t uac_frames;       /* 1 ms packets shipped */
+static volatile uint32_t uac_dma_timeouts; /* packets whose USB DMA never completed */
+static volatile bool     uac_tx_active;    /* uac task has a packet on the USB DMA */
 
 /* From main.c — the shared PDM capture this app owns */
 extern bool pdm_is_recording(void);
@@ -229,47 +236,176 @@ extern int  pdm_get_gain(void);
  *   (no events)  -> no VBUS / no data lines / D+ pull-up not seen
  *   RESET only   -> host sees the device but the descriptor fetch failed
  *   CONFIGURED   -> enumeration complete; the mic should now be selectable
+ *
+ * The handler runs in the USB interrupt, so it only counts and queues the
+ * event; uac_log_usb_events() prints the queue, in order, from the uac task.
  */
 static volatile uint32_t uac_ev_reset, uac_ev_configured;
+
+#define UAC_EV_QUEUE_LEN 16u   /* power of two */
+static volatile uint8_t  uac_ev_queue[UAC_EV_QUEUE_LEN];
+static volatile uint32_t uac_ev_head;   /* written by the USB interrupt only */
+static volatile uint32_t uac_ev_tail;   /* written by the uac task only */
+static volatile uint32_t uac_ev_lost;   /* queue full: events not logged */
+
+static void uac_host_request(bool open);
 
 static void uac_event_handler(uint8_t event)
 {
     switch (event) {
+        /* After a bus reset or an unplug the host sends no close for the
+         * mic, so release it here as if it had. */
         case USBD_EVENT_RESET:
             uac_ev_reset++;
-            IPRO_LOGI(TAG, "USB event: RESET (#%lu)",
-                      (unsigned long)uac_ev_reset);
-            break;
-        case USBD_EVENT_CONNECTED:
-            IPRO_LOGI(TAG, "USB event: CONNECTED");
+            uac_host_request(false);
             break;
         case USBD_EVENT_DISCONNECTED:
-            IPRO_LOGI(TAG, "USB event: DISCONNECTED");
-            break;
-        case USBD_EVENT_RESUME:
-            IPRO_LOGI(TAG, "USB event: RESUME");
-            break;
-        case USBD_EVENT_SUSPEND:
-            IPRO_LOGI(TAG, "USB event: SUSPEND");
+            uac_host_request(false);
             break;
         case USBD_EVENT_CONFIGURED:
             uac_ev_configured++;
-            IPRO_LOGI(TAG, "USB event: CONFIGURED (#%lu) — enumerated OK",
-                      (unsigned long)uac_ev_configured);
             break;
         case USBD_EVENT_SET_REMOTE_WAKEUP:
         case USBD_EVENT_CLR_REMOTE_WAKEUP:
-            break;
-
+            return;
         default:
-            IPRO_LOGD(TAG, "USB event: %u", event);
             break;
+    }
+
+    uint32_t head = uac_ev_head;
+    if (head - uac_ev_tail >= UAC_EV_QUEUE_LEN) {
+        uac_ev_lost++;
+        return;
+    }
+    uac_ev_queue[head % UAC_EV_QUEUE_LEN] = event;
+    uac_ev_head = head + 1;
+}
+
+/* uac task: print the USB events the interrupt queued since the last call. */
+static void uac_log_usb_events(void)
+{
+    while (uac_ev_tail != uac_ev_head) {
+        uint32_t tail = uac_ev_tail;
+        uint8_t event = uac_ev_queue[tail % UAC_EV_QUEUE_LEN];
+        uac_ev_tail = tail + 1;
+
+        switch (event) {
+            case USBD_EVENT_RESET:
+                IPRO_LOGI(TAG, "USB event: RESET (%lu so far)",
+                          (unsigned long)uac_ev_reset);
+                break;
+            case USBD_EVENT_CONNECTED:
+                IPRO_LOGI(TAG, "USB event: CONNECTED");
+                break;
+            case USBD_EVENT_DISCONNECTED:
+                IPRO_LOGI(TAG, "USB event: DISCONNECTED");
+                break;
+            case USBD_EVENT_RESUME:
+                IPRO_LOGI(TAG, "USB event: RESUME");
+                break;
+            case USBD_EVENT_SUSPEND:
+                IPRO_LOGI(TAG, "USB event: SUSPEND");
+                break;
+            case USBD_EVENT_CONFIGURED:
+                IPRO_LOGI(TAG, "USB event: CONFIGURED (%lu so far) — enumerated OK",
+                          (unsigned long)uac_ev_configured);
+                break;
+            default:
+                IPRO_LOGD(TAG, "USB event: %u", event);
+                break;
+        }
+    }
+
+    if (uac_ev_lost != 0) {
+        IPRO_LOGW(TAG, "USB event log full: %lu event(s) not shown",
+                  (unsigned long)uac_ev_lost);
+        uac_ev_lost = 0;
+    }
+}
+
+/* What the host last asked of the mic interface. Written by the USB
+ * interrupt (and by `uac off`); uac_service_host() acts on it in the uac task.
+ * The sequence number makes a close and a re-open that land between two passes
+ * of the task count as both, not as nothing. */
+static volatile bool     uac_host_open;
+static volatile uint32_t uac_host_seq;
+static uint32_t          uac_host_seen;    /* uac task: last seq acted on */
+static bool              uac_mic_running;  /* uac task: hal_auadc started for the host */
+
+static void uac_host_request(bool open)
+{
+    if (!open) {
+        /* Stop feeding and shipping now: nobody drains the endpoint any more. */
+        tx_flag = 0;
+        uac_enabled = false;
+    }
+    uac_host_open = open;
+    uac_host_seq++;
+}
+
+static bool uac_host_request_pending(void)
+{
+    return uac_host_seq != uac_host_seen;
+}
+
+/* uac task. The mic owns hal_auadc start/stop while it is open, so refuse if a
+ * shell capture already has it. */
+static void uac_mic_start(void)
+{
+    if (pdm_is_recording() || pdm_is_streaming()) {
+        IPRO_LOGW(TAG, "host opened the mic while a capture is running — "
+                       "stop pdm_rec/pdm_stream first");
+        return;
+    }
+
+    uac_frames = 0;
+    uac_overflow = 0;
+    uac_dma_timeouts = 0;
+    xStreamBufferReset(audio_stream_buffer);
+
+    hal_auadc_set_digital_gain(pdm_get_gain());
+    uac_mic_running = true;
+    uac_enabled = true;
+    tx_flag = 1;
+    hal_auadc_start();
+    IPRO_LOGI(TAG, "host opened mic — streaming at %d dB", pdm_get_gain());
+}
+
+/* uac task. The close is acted on after the fact (up to UAC_RX_WAIT_MS after
+ * `uac off`), so pdm_rec/pdm_stream may own the capture by now: leave it
+ * running for them. */
+static void uac_mic_stop(void)
+{
+    tx_flag = 0;
+    uac_enabled = false;
+    uac_mic_running = false;
+    if (!pdm_is_recording() && !pdm_is_streaming()) {
+        hal_auadc_stop();
+    }
+    IPRO_LOGI(TAG, "host closed mic — %lu packets, %lu overflow",
+              (unsigned long)uac_frames, (unsigned long)uac_overflow);
+}
+
+/* uac task: bring the capture to the state the host last asked for. */
+static void uac_service_host(void)
+{
+    uint32_t seq = uac_host_seq;
+    if (seq == uac_host_seen) {
+        return;
+    }
+    uac_host_seen = seq;
+
+    bool open = uac_host_open;
+    if (uac_mic_running) {
+        uac_mic_stop();
+    }
+    if (open) {
+        uac_mic_start();
     }
 }
 
 /* Host opened/closed a streaming interface. intf 1 = speaker (OUT, discarded),
- * anything else = mic (IN). The mic side owns hal_auadc start/stop while it is
- * open, so refuse if a shell capture already has it. */
+ * anything else = mic (IN). USB interrupt context: see the file header. */
 void usbd_audio_open(uint8_t intf)
 {
     if (intf == 1) {
@@ -279,21 +415,7 @@ void usbd_audio_open(uint8_t intf)
         return;
     }
 
-    if (pdm_is_recording() || pdm_is_streaming()) {
-        IPRO_LOGW(TAG, "host opened the mic while a capture is running — "
-                       "stop pdm_rec/pdm_stream first");
-        return;
-    }
-
-    uac_frames = 0;
-    uac_overflow = 0;
-    xStreamBufferReset(audio_stream_buffer);
-
-    hal_auadc_set_digital_gain(pdm_get_gain());
-    uac_enabled = true;
-    tx_flag = 1;
-    hal_auadc_start();
-    IPRO_LOGI(TAG, "host opened mic — streaming at %d dB", pdm_get_gain());
+    uac_host_request(true);
 }
 
 void usbd_audio_close(uint8_t intf)
@@ -303,11 +425,7 @@ void usbd_audio_close(uint8_t intf)
         return;
     }
 
-    tx_flag = 0;
-    uac_enabled = false;
-    hal_auadc_stop();
-    IPRO_LOGI(TAG, "host closed mic — %lu packets, %lu overflow",
-              (unsigned long)uac_frames, (unsigned long)uac_overflow);
+    uac_host_request(false);
 }
 
 void usbd_audio_out_callback(uint8_t ep, uint32_t nbytes)
@@ -412,11 +530,19 @@ static void dma_usb_init(void)
     usbd_ep_enable_dma_tx(AUDIO_IN_EP);
 }
 
+/* Longest one 64-byte packet may wait for its DMA completion. The host takes
+ * a packet every 1 ms while the mic is open; when it stops polling (it closed
+ * the mic, or `uac off` took USB down) the completion never comes. */
+#define UAC_DMA_TIMEOUT_MS 20
+
 static int dma_usb_write(const uint8_t *data, uint32_t len)
 {
     int ret;
 
     current_transfer_len = len;
+
+    /* Drop a completion that came after an earlier write had given up. */
+    (void)xSemaphoreTake(dma_complete_sem, 0);
 
     /* Clean cache for DMA */
     L1C_DCACHE_CLEAN_RANGE((unsigned long)data, len);
@@ -432,15 +558,61 @@ static int dma_usb_write(const uint8_t *data, uint32_t len)
     usbd_ep_trigger_ready(AUDIO_IN_EP);
 
     /* Wait for DMA completion via semaphore */
-    if (xSemaphoreTake(dma_complete_sem, portMAX_DELAY) == pdTRUE) {
-        /* Notify stack - Note: Isoc (UVC) endpoints don't generate EP1_DONE interrupt,
-         * so we must manually call the completion handler */
-        usbd_event_ep_in_complete_handler(AUDIO_IN_EP | 0x80, current_transfer_len);
-        return 0;
-    } else {
-        /* Timeout */
+    if (xSemaphoreTake(dma_complete_sem, pdMS_TO_TICKS(UAC_DMA_TIMEOUT_MS)) != pdTRUE) {
+        /* Nothing was sent: stop the channel so the next reload starts from
+         * a clean state, and do not report an IN completion. */
+        dma_channel_stop(DMA0_ID, usb_dma_ch);
         return -1;
     }
+
+    /* Notify stack - Note: Isoc (UVC) endpoints don't generate EP1_DONE interrupt,
+     * so we must manually call the completion handler */
+    usbd_event_ep_in_complete_handler(AUDIO_IN_EP | 0x80, current_transfer_len);
+    return 0;
+}
+
+/* uac task: send stereo_frame (1 ms, 64 bytes) to the host. */
+static void uac_ship_packet(void)
+{
+    /* `uac off` clears tx_flag and then waits for uac_tx_active to drop, so
+     * either it sees this packet in flight or this check sees tx_flag clear. */
+    uac_tx_active = true;
+    if (!tx_flag) {
+        uac_tx_active = false;
+        return;
+    }
+
+    ep_tx_busy_flag = true;
+    if (dma_usb_write((const uint8_t *)stereo_frame, STEREO_FRAME_SIZE_BYTES) != 0) {
+        /* No IN completion will clear the busy flag for this packet. */
+        ep_tx_busy_flag = false;
+        uac_dma_timeouts++;
+    } else {
+        uac_frames++;
+        /* usbd_event_ep_in_complete_handler() above normally clears the flag
+         * through usbd_audio_in_callback(). If it did not (no endpoint
+         * callback registered yet), wait without starving lower priorities. */
+        while (ep_tx_busy_flag && tx_flag) {
+            vTaskDelay(1);
+        }
+    }
+    uac_tx_active = false;
+}
+
+/* `uac off`: tx_flag is already clear, so the uac task starts no new packet.
+ * Wait for one already on the DMA to complete or time out. */
+static bool uac_wait_tx_idle(void)
+{
+    const TickType_t limit = pdMS_TO_TICKS(2 * UAC_DMA_TIMEOUT_MS);
+    const TickType_t start = xTaskGetTickCount();
+
+    while (uac_tx_active) {
+        if ((TickType_t)(xTaskGetTickCount() - start) > limit) {
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    return true;
 }
 
 
@@ -462,33 +634,33 @@ void uac_mic_feed_frame_isr(const int16_t *pcm, uint32_t bytes,
     }
 }
 
+/* Longest the uac task blocks on the stream buffer, so a host request is
+ * served even when no capture data is coming (the host just closed the mic).
+ * Longer than one 20 ms PDM frame, so it does not expire while streaming. */
+#define UAC_RX_WAIT_MS 50
+
 static void uac_start_proc(void *arg)
 {
     size_t bytes_received;
 
-    /* Create stream buffer for audio data */
-    audio_stream_buffer = xStreamBufferCreate(STREAM_BUFFER_SIZE, MONO_FRAME_SIZE_BYTES);
-    if (audio_stream_buffer == NULL) {
-        printf("Failed to create audio stream buffer\r\n");
-        vTaskDelete(NULL);
-        return;
-    }
-
     /* No capture bring-up here: main.c owns the single hal_auadc instance
      * and re-initialising it would break the shared DMA. Frames arrive via
-     * uac_mic_feed_frame_isr(); this task only reshapes and ships them. */
-    dma_usb_init();
-
+     * uac_mic_feed_frame_isr(); this task reshapes and ships them, and acts
+     * on what the USB interrupt recorded. The stream buffer is created by
+     * `uac on`, the USB DMA by uac_usb_bring_up(). */
     IPRO_LOGI(TAG, "UAC mic ready — 16 kHz mono, pdm_gain %d dB", pdm_get_gain());
 
     while (1) {
-        if (tx_flag) {
+        uac_log_usb_events();
+        uac_service_host();
+
+        if (tx_flag && !uac_host_request_pending()) {
             /* Read 1ms of mono audio data from stream buffer (32 bytes) */
             bytes_received = xStreamBufferReceive(
                 audio_stream_buffer,
                 mono_frame,
                 MONO_FRAME_SIZE_BYTES,
-                portMAX_DELAY  /* Wait indefinitely for data */
+                pdMS_TO_TICKS(UAC_RX_WAIT_MS)
             );
 
             if (bytes_received == MONO_FRAME_SIZE_BYTES) {
@@ -499,16 +671,7 @@ static void uac_start_proc(void *arg)
                 }
 
                 /* Send stereo data via USB (64 bytes) */
-                ep_tx_busy_flag = true;
-                dma_usb_write((uint8_t*)stereo_frame, STEREO_FRAME_SIZE_BYTES);
-                uac_frames++;
-
-                /* Wait for transmission to complete */
-                while (ep_tx_busy_flag) {
-                    if (tx_flag == false) {
-                        break;
-                    }
-                }
+                uac_ship_packet();
             }
         } else {
             /* USB not active, wait a bit */
@@ -520,6 +683,7 @@ static void uac_start_proc(void *arg)
 }
 
 static bool uac_started;
+static TaskHandle_t uac_task;
 
 static void uac_usb_bring_up(void)
 {
@@ -540,7 +704,16 @@ static void uac_usb_bring_up(void)
                "     port is powered; the host cannot see us without it\r\n");
     }
 
-    xTaskCreate(uac_start_proc, "uac", 1024, NULL, 10, NULL);
+    dma_usb_init();
+
+    /* One uac task for the life of the app. `uac off` / `uac on` redo the USB
+     * and DMA set-up above, but a second task would be a second reader of the
+     * stream buffer and of the host requests. */
+    if (uac_task == NULL &&
+        xTaskCreate(uac_start_proc, "uac", 1024, NULL, 10, &uac_task) != pdPASS) {
+        uac_task = NULL;
+        printf("uac: task create failed\r\n");
+    }
 }
 
 static int cmd_uac(int argc, char **argv)
@@ -580,10 +753,17 @@ static int cmd_uac(int argc, char **argv)
             printf("uac: not up\r\n");
             return 0;
         }
+        /* Stop shipping, and let a packet already on the DMA complete or time
+         * out, before USB goes away. */
         uac_enabled = false;
         tx_flag = 0;
-        hal_auadc_stop();
+        if (!uac_wait_tx_idle()) {
+            printf("uac: USB DMA still busy, taking USB down anyway\r\n");
+        }
         usbd_deinitialize();
+        /* USB is down, so no interrupt races this: close the mic as the host
+         * would have, and the uac task stops the capture if it started it. */
+        uac_host_request(false);
         uac_started = false;
         printf("uac: down\r\n");
         return 0;
@@ -610,6 +790,8 @@ static int cmd_uac(int argc, char **argv)
                (unsigned long)((uac_frames % 1000) / 10));
         printf("  overflow %lu frames (capture outran USB)\r\n",
                (unsigned long)uac_overflow);
+        printf("  DMA timeouts %lu packets (host stopped taking them)\r\n",
+               (unsigned long)uac_dma_timeouts);
         printf("  pdm_gain %d dB\r\n", pdm_get_gain());
         return 0;
     }

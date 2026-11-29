@@ -62,7 +62,8 @@ static void cmd_lp_help(void)
     printf("  lp raw2 <ms> [fdpr] - Minimal PDS test (f=flash d=dll p=pll r=rf)\r\n");
     printf("  lp hbn           - Show HBN register state\r\n");
     printf("  lp clk           - Show saved sys_clk/xtal and current HW clock state\r\n");
-    printf("  lp fastboot <ms> - Fastboot wake (cold boot on wake, does NOT return)\r\n");
+    printf("  lp fastboot <ms> [fall|rise|low|high] [pin..] - HBN fastboot (cold boot on wake,\r\n");
+    printf("                     does NOT return); ms 0 = pin wake only, pins GPIO10-17 pull-up\r\n");
     printf("  lp wakectx       - Show last fastboot wake context from HBN RAM\r\n");
     printf("  lp mem [ms]      - What OCRAM survives a PDS sleep, above/below 64 KB\r\n");
     printf("  lp misc on/off   - Keep the MISC power domain alive through sleep\r\n");
@@ -249,29 +250,72 @@ static void cmd_lp_wakectx(void)
            (unsigned long)ctx->rtc_cnt_high, (unsigned long)ctx->rtc_cnt_low);
 }
 
+static int parse_hbn_trig(const char *arg, hal_lp_gpio_trig_t *trig)
+{
+    static const struct { const char *name; hal_lp_gpio_trig_t trig; } map[] = {
+        { "fall", HAL_LP_GPIO_TRIG_FALLING_EDGE },
+        { "rise", HAL_LP_GPIO_TRIG_RISING_EDGE },
+        { "low",  HAL_LP_GPIO_TRIG_LOW_LEVEL },
+        { "high", HAL_LP_GPIO_TRIG_HIGH_LEVEL },
+    };
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (strcmp(arg, map[i].name) == 0) {
+            *trig = map[i].trig;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static void cmd_lp_fastboot(int argc, char **argv)
 {
+    static hal_lp_gpio_cfg_t gpio_cfg;  /* read by hal_lp_enter_fastboot() */
+    hal_lp_gpio_trig_t trig = HAL_LP_GPIO_TRIG_FALLING_EDGE;
+    uint32_t pins = 0;
+    int argi = 3;
+
     if (argc < 3) {
-        printf("Usage: lp fastboot <ms>\r\n");
-        printf("  Enter PDS, wake through cold-boot (_start) path.\r\n");
-        printf("  After boot, run 'lp wakectx' to see wake_counter/reason.\r\n");
+        printf("Usage: lp fastboot <ms> [fall|rise|low|high] [pin ...]\r\n");
+        printf("  HBN sleep, wake through cold-boot (_start) path.\r\n");
+        printf("  ms 0 = no RTC wake (pins only). Pins: GPIO10-17, internal pull-up,\r\n");
+        printf("  trigger default fall. GPIO11 is accepted but does not wake HBN.\r\n");
+        printf("  After boot, 'lp wakectx' shows wake_counter/reason.\r\n");
         return;
     }
     uint32_t ms = (uint32_t)atoi(argv[2]);
-    if (ms < 10) {
-        printf("Min 10 ms\r\n");
+    if (ms != 0 && ms < 10) {
+        printf("Min 10 ms (0 = pin wake only)\r\n");
+        return;
+    }
+    if (argi < argc && parse_hbn_trig(argv[argi], &trig) == 0) {
+        argi++;
+    }
+    for (; argi < argc; argi++) {
+        int pin = atoi(argv[argi]);
+        if (pin < 10 || pin > 17) {
+            printf("GPIO%d: HBN wakes on GPIO10-17 only\r\n", pin);
+            return;
+        }
+        pins |= 1UL << pin;
+    }
+    if (ms == 0 && pins == 0) {
+        printf("Nothing would wake the part: give <ms> or a pin\r\n");
         return;
     }
 
+    gpio_cfg.wakeup_mask  = pins;
+    gpio_cfg.default_trig = trig;
+    gpio_cfg.default_res  = HAL_LP_GPIO_RES_PULL_UP;
+
     hal_lp_cfg_t cfg = {
-        .rtc_wakeup_en  = 1,
+        .rtc_wakeup_en  = (ms != 0) ? 1 : 0,
         .rtc_sleep_us   = (uint64_t)ms * 1000ULL,
-        .gpio_wakeup_en = 0,
-        .gpio_cfg       = NULL,
+        .gpio_wakeup_en = (pins != 0) ? 1 : 0,
+        .gpio_cfg       = (pins != 0) ? &gpio_cfg : NULL,
     };
 
-    printf("Fastboot: %lu ms. Board will cold-boot on wake.\r\n",
-           (unsigned long)ms);
+    printf("Fastboot: rtc %lu ms, pins 0x%08lx, trig %d. Board will cold-boot on wake.\r\n",
+           (unsigned long)ms, (unsigned long)pins, (int)trig);
     cli_uart_flush();
 
     int ret = hal_lp_enter_fastboot(&cfg);
@@ -349,6 +393,15 @@ static void cmd_lp_hbn(void)
     printf("  CTL:             0x%08lx\r\n", (unsigned long)ctl);
     printf("  TIME_L/H:        0x%08lx / 0x%08lx\r\n",
            (unsigned long)time_l, (unsigned long)time_h);
+    printf("  IRQ_MODE:        0x%08lx  (pin mode [3:0], mask [14:4] = GPIO10.., HBN-only [15])\r\n",
+           (unsigned long)*(volatile uint32_t *)(HBN_BASE + HBN_IRQ_MODE_OFFSET));
+    printf("  IRQ_STAT:        0x%08lx  ([10:0] = GPIO10.., [16] RTC)\r\n",
+           (unsigned long)*(volatile uint32_t *)(HBN_BASE + HBN_IRQ_STAT_OFFSET));
+    printf("  PAD_CTRL_0/1:    0x%08lx / 0x%08lx\r\n",
+           (unsigned long)*(volatile uint32_t *)(HBN_BASE + HBN_PAD_CTRL_0_OFFSET),
+           (unsigned long)*(volatile uint32_t *)(HBN_BASE + HBN_PAD_CTRL_1_OFFSET));
+    printf("  MISC:            0x%08lx\r\n",
+           (unsigned long)*(volatile uint32_t *)(HBN_BASE + HBN_MISC_OFFSET));
 }
 
 static void cmd_lp_raw(int argc, char **argv)

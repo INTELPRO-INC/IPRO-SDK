@@ -602,7 +602,15 @@ void USBD_IRQHandler(void)
             for (uint8_t i = 1; i < 5; i++) {
                 if (USB_Is_Endpoint_Transfer_Zero_Length_Packet((USB_Endpoint_Type)i)) {
                     USB_Clear_Endpoint_Transfer_Zero_Length_Packet_Status((USB_Endpoint_Type)i);
-                    usbd_event_ep_in_complete_handler(i | 0x80, 0);
+                    /* The controller also answers an IN token on an empty FIFO with
+                     * a ZLP of its own (every microframe on an iso endpoint). Only a
+                     * ZLP the class queued with usbd_ep_start_write(ep, NULL, 0)
+                     * completes a transfer; reporting the others ends a transfer
+                     * that is still in flight. */
+                    if (g_ipro6_udc.in_ep[i].ep_active && (g_ipro6_udc.in_ep[i].xfer_len == 0)) {
+                        g_ipro6_udc.in_ep[i].ep_active = false;
+                        usbd_event_ep_in_complete_handler(i | 0x80, 0);
+                    }
                 }
             }
             ipro6_usb_source_group_int_clear(2, USB_SUB_GROUP_2_TX0BYTE_BIT_MUSK);

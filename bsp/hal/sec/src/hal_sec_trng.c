@@ -18,6 +18,7 @@
 
 #include <hal_sec_trng.h>
 #include <stdint.h>
+#include <stdio.h>
 #include "hal_sec_common.h"
 #include "hal_sec_hw_common.h"
 #include "drv_sec_eng.h"
@@ -30,8 +31,13 @@
 #define TRNG_SIZE_IN_WORD (8)
 #define TRNG_SIZE_IN_BYTES (32)
 #define TRNG_BUF_LEFT (TRNG_SIZE_IN_BYTES - trng_idx)
+/* hal_rand() / hal_sec_get_random_word() tries before giving up */
+#define TRNG_WORD_ATTEMPTS (3)
 static uint8_t trng_buffer[TRNG_SIZE_IN_BYTES];
-static uint8_t trng_idx = 0;
+/* Starts empty, so the first read fetches a block (and arms the TRNG if
+ * hal_sec_trng_init() has not run yet) instead of handing out the zeros of
+ * the never-filled buffer. */
+static uint8_t trng_idx = TRNG_SIZE_IN_BYTES;
 
 static int trng_refill(void)
 {
@@ -82,9 +88,21 @@ static int feed_trng_buffer()
 int hal_rand_stream(uint8_t *buf, int len)
 {
     int ret = 0;
+
+    if (len > 0 && buf == NULL) {
+        return -1;
+    }
+
     /* Keep the saved state: the non-FreeRTOS critical section restores it. */
     unsigned long cs = hal_sec_enter_critical();
     while (len > 0) {
+        /* Refill before copying, so a failed refill never hands out bytes */
+        if (TRNG_BUF_LEFT == 0) {
+            if ((ret = feed_trng_buffer())) {
+                break;
+            }
+        }
+
         int left = TRNG_BUF_LEFT;
         int this_len = len;
         if (this_len > left) {
@@ -94,23 +112,42 @@ int hal_rand_stream(uint8_t *buf, int len)
         trng_idx += this_len;
         buf += this_len;
         len -= this_len;
-        if (TRNG_BUF_LEFT == 0) {
-            if ((ret = feed_trng_buffer())) {
-                goto exit;
-            }
-        }
     }
-exit:
     hal_sec_exit_critical(cs);
 
     return ret;
+}
+
+/*
+ * hal_rand() and hal_sec_get_random_word() cannot report an error. Rather
+ * than return a value that did not come from the TRNG, retry (every
+ * hal_rand_stream() call re-arms the TRNG once) and stop the system if it
+ * still delivers nothing.
+ */
+static void trng_read_word(void *word, int len)
+{
+    int ret = -1;
+
+    for (int i = 0; i < TRNG_WORD_ATTEMPTS && ret != 0; i++) {
+        ret = hal_rand_stream((uint8_t *)word, len);
+    }
+
+    if (ret != 0) {
+        printf("hal_sec_trng: TRNG delivers no data (%d), stopping\r\n", ret);
+#if defined(CONFIG_FREERTOS_SUPPORT) || defined(CONFIG_FREERTOS)
+        configASSERT(0);
+#endif
+        (void)hal_sec_enter_critical();
+        while (1) {
+        }
+    }
 }
 
 int hal_rand()
 {
     int val;
 
-    hal_rand_stream((uint8_t *)&val, sizeof(val));
+    trng_read_word(&val, sizeof(val));
     return val;
 }
 
@@ -118,7 +155,7 @@ uint32_t hal_sec_get_random_word(void)
 {
     uint32_t val;
 
-    hal_rand_stream((uint8_t *)&val, sizeof(val));
+    trng_read_word(&val, sizeof(val));
     return val;
 }
 

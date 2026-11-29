@@ -44,6 +44,19 @@ static dma_device_t *audio_dma_dev = NULL;
 static dma_ch_handle_t audio_dma_handle = NULL;
 #endif
 
+/*
+ * AMIC PGA gain code, as last requested through hal_auadc_set_analog_gain().
+ *
+ * hal_auadc_amic_init() programs the analog front end with AUADC_ADC_Config(),
+ * whose pga_gain lands in the same AUDADC_CMD.PGA_GAIN field that
+ * AUADC_SetAnalogGain() writes. Every caller sets the gain first and then
+ * calls init, so init has to apply the requested code rather than a constant,
+ * or the request is lost (tracker/ipro7#432). 42 dB stays the default: it is
+ * what init always programmed, so a caller that never sets a gain is
+ * unaffected.
+ */
+static uint8_t amic_pga_gain = AUADC_ADC_PGA_GAIN_42DB;
+
 
 static void audio_dma_callback(void *p_arg, uint32_t flag)
 {
@@ -224,7 +237,7 @@ static void audio_amic_adc_init(hal_auadc_amic_cfg_t *cfg)
         .pga_posi_ch = cfg->amic_pos_ch,
         .pga_nega_ch = cfg->amic_neg_ch,
         .pga_coupled_mode = cfg->amic_single_ended,
-        .pga_gain = AUADC_ADC_PGA_GAIN_42DB,
+        .pga_gain = amic_pga_gain,
         .adc_mode = AUADC_ADC_FILT_MODE_AUDIO,
         .audio_osr = AUADC_ADC_Audio_OSR_128,
         .measure_filter_mode = AUADC_ADC_MEASURE_FILTER_FILE_SINC3,
@@ -529,6 +542,10 @@ void hal_auadc_set_analog_gain(int gain_db)
     }
 
     pga_gain = (uint8_t)(gain_db / 3);
+
+    /* Kept for hal_auadc_amic_init(), which would otherwise reprogram the
+     * field; the register write below covers a change after init. */
+    amic_pga_gain = pga_gain;
     AUADC_SetAnalogGain(pga_gain);
 }
 

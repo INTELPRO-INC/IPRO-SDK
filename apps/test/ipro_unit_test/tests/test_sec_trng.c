@@ -25,6 +25,7 @@
 #include <string.h>
 #include "unity.h"
 #include "hal_sec_trng.h"
+#include "hal_sec_ecdsa.h"
 
 #define TAG "TEST_SEC_TRNG"
 
@@ -128,6 +129,57 @@ TEST_CASE(test_trng_monobit)
     if (ones > high) { TEST_FAIL("Monobit: too many 1-bits (> 75%)"); }
 }
 
+/* 1 if buf holds 32 zero bytes in a row (a block from a dead TRNG) */
+static bool has_zero_block(const uint8_t *buf, size_t len)
+{
+    size_t run = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        run = (buf[i] == 0) ? run + 1 : 0;
+        if (run == 32) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * A disabled TRNG (as after a PDS power cycle of the security engine)
+ * returns all-zero blocks. hal_rand_stream() must re-arm it and still
+ * deliver random bytes, never the zero block.
+ */
+TEST_CASE(test_trng_stream_recovers_disabled_trng)
+{
+    if (!hw_trng_available) {
+        TEST_IGNORE_MESSAGE("HW TRNG not available");
+        return;
+    }
+
+    uint8_t buf[128];
+
+    sec_eng_trng_disable();
+
+    memset(buf, 0, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(0, hal_rand_stream(buf, sizeof(buf)));
+    TEST_ASSERT_FALSE(has_zero_block(buf, sizeof(buf)));
+
+    /* hal_sec_get_random_word() takes the same path; it has no error return */
+    sec_eng_trng_disable();
+    bool got_nonzero = false;
+    for (int i = 0; i < 16; i++) {
+        if (hal_sec_get_random_word() != 0) {
+            got_nonzero = true;
+        }
+    }
+    TEST_ASSERT_TRUE(got_nonzero);
+}
+
+TEST_CASE(test_trng_stream_rejects_null)
+{
+    TEST_ASSERT_EQUAL_INT(-1, hal_rand_stream(NULL, 4));
+    TEST_ASSERT_EQUAL_INT(0, hal_rand_stream(NULL, 0));
+}
+
 /* Test suite runner */
 void test_sec_trng_run(void)
 {
@@ -146,4 +198,6 @@ void test_sec_trng_run(void)
     RUN_TEST(test_trng_two_reads_differ);
     RUN_TEST(test_trng_stream_fill);
     RUN_TEST(test_trng_monobit);
+    RUN_TEST(test_trng_stream_recovers_disabled_trng);
+    RUN_TEST(test_trng_stream_rejects_null);
 }

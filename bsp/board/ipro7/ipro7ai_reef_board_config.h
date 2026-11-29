@@ -217,7 +217,11 @@
 /* ---- Keys ----
  * SW3/SW5 have no external pull - use the internal pull-up. SW4 has R78 100k
  * to 3V3. SW1 (BOOT) has R27 20k to GND and pulls HIGH when pressed. SW2 is
- * the reset button (SYS_RESET) and is not readable. */
+ * the reset button (SYS_RESET) and is not readable.
+ * GPIO11 is also the HBN wake pad: its hardware pull (HBN_IRQ_MODE bit 16),
+ * left on by the boot-time HBN bounce, overrides the GLB pull and freezes SW5.
+ * board_init() clears it for this board; an app that sleeps in HBN and then
+ * reads SW5 without a fresh boot must clear it again (HBN_Hw_Pu_Pd_Cfg(0)). */
 #define BOARD_KEY_SW3_PIN            10   /* active low, internal pull-up; shares AIN4 */
 #define BOARD_KEY_SW4_PIN            27   /* active low, 100k pull-up */
 #define BOARD_KEY_SW5_PIN            11   /* active low, internal pull-up; shares AIN5 */

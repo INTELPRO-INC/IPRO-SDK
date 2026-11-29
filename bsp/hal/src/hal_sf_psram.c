@@ -73,7 +73,7 @@ SF_Ctrl_Psram_Cfg sfCtrlPsramCfg = {
 
 static void ATTR_TCM_SECTION hal_sf_psram_gpio_init(void)
 {
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
     uint8_t gpiopins[7];
     uint8_t i = 0;
 

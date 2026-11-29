@@ -112,9 +112,14 @@ int sec_hash_deinit(sec_hash_handle_t *handle);
  * @brief Update hash with data
  *
  * @param handle Hash handle pointer
- * @param buffer Input data buffer (must be non-cached for link mode)
- * @param size Data size in bytes
- * @return 0 on success, negative on error
+ * @param buffer Input data buffer (must be non-cached for link mode); may be
+ *               NULL when size is 0
+ * @param size Data size in bytes; 0 adds nothing and succeeds
+ * @return 0 when the engine processed the data; -1 when handle is NULL, buffer
+ *         is NULL with a non-zero size, the engine timed out, or the engine
+ *         rejected the input (direct-mode SHA-384/512 needs 8-byte aligned
+ *         data). The hash state is then undefined; start over with
+ *         sec_hash_init_ex().
  */
 int sec_hash_update(sec_hash_handle_t *handle, const void *buffer, uint32_t size);
 
@@ -123,7 +128,9 @@ int sec_hash_update(sec_hash_handle_t *handle, const void *buffer, uint32_t size
  *
  * @param handle Hash handle pointer
  * @param buffer Output hash buffer (must be non-cached for link mode)
- * @return Hash length on success, negative on error
+ * @return Hash length on success; -1 when handle or buffer is NULL, the handle
+ *         holds an invalid algorithm, or the engine timed out (buffer then
+ *         holds no valid digest)
  */
 int sec_hash_finish(sec_hash_handle_t *handle, void *buffer);
 

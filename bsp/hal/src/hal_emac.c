@@ -58,7 +58,7 @@ static void emac_gpio_init(void)
 #else
     uint8_t emacPins[] = {GLB_GPIO_PIN_3, GLB_GPIO_PIN_4, GLB_GPIO_PIN_5, GLB_GPIO_PIN_6, GLB_GPIO_PIN_7};
 #endif
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
 
     /* EMAC Pinmux */
     cfg.gpioMode = GPIO_MODE_AF;

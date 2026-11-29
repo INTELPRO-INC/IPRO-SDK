@@ -1413,6 +1413,28 @@ void usbd_ep_setup_dma_rx(const uint8_t ep, uint8_t dma_ch)
     usbd_ep_enable_dma_rx(ep);
 }
 
+/* Back to PIO on an OUT EP: forget the DMA channel and drop the FIFO's DMA
+ * handshake, so the next user of the endpoint (another class, a smaller packet
+ * size) does not inherit a channel its owner has released. */
+void usbd_ep_disable_dma_rx(const uint8_t ep)
+{
+    uint8_t ep_idx = USB_EP_GET_IDX(ep);
+    uint32_t regval;
+
+    if (ep_idx >= USB_NUM_BIDIR_ENDPOINTS) {
+        return;
+    }
+    if (g_ep_dma_rx[ep_idx].enabled) {
+        DMA_Channel_Disable(DMA0_ID, g_ep_dma_rx[ep_idx].ch);
+    }
+    g_ep_dma_rx[ep_idx].enabled = 0;
+    g_ep_dma_rx[ep_idx].raw = 0;
+    g_ep_dma_rx[ep_idx].last_remain = 0;
+    regval = getreg32(USB_BASE + USB_EP0_FIFO_CONFIG_OFFSET + 0x10 * ep_idx);
+    regval &= ~(1U << 1U); /* USB_EPx_DMA_RX_EN */
+    putreg32(regval, USB_BASE + USB_EP0_FIFO_CONFIG_OFFSET + 0x10 * ep_idx);
+}
+
 /* Mark an OUT EP's DMA RX as raw bulk: the ISR skips the NCM/NTB framing checks
  * (NTH16 signature / wBlockLength / <12B fragment re-arm) that corrupt a raw byte
  * stream which legitimately contains sub-12-byte packets (e.g. a 4-byte length word). */

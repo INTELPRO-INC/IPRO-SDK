@@ -103,6 +103,30 @@ extern "C" {
 #define CONFIG_LOG_MAX_FORMAT_LENGTH 256
 #endif
 
+// Dictionary logging (CONFIG_IPRO_LOG_DICT): limits when .config leaves them out
+// (raw per-app builds do not apply Kconfig defaults)
+#ifndef CONFIG_IPRO_LOG_DICT_RECORD_MAX
+#define CONFIG_IPRO_LOG_DICT_RECORD_MAX 160
+#endif
+
+#ifndef CONFIG_IPRO_LOG_DICT_STR_MAX
+#define CONFIG_IPRO_LOG_DICT_STR_MAX 64
+#endif
+
+#ifndef CONFIG_IPRO_LOG_DICT_SYNC_MS
+#define CONFIG_IPRO_LOG_DICT_SYNC_MS 2000
+#endif
+
+// The identity also goes out again after this many records (builds without an RTOS clock)
+#ifndef IPRO_LOG_DICT_SYNC_RECORDS
+#define IPRO_LOG_DICT_SYNC_RECORDS 64
+#endif
+
+// 144 bytes fit the fixed fields and 12 arguments at their widest, so no record is ever dropped
+#if defined(CONFIG_IPRO_LOG_DICT) && (CONFIG_IPRO_LOG_DICT_RECORD_MAX < 144 || CONFIG_IPRO_LOG_DICT_RECORD_MAX > 255)
+#error "CONFIG_IPRO_LOG_DICT_RECORD_MAX must be 144..255"
+#endif
+
 /*
  * Feature enable/disable based on configuration
  */

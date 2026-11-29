@@ -114,13 +114,13 @@ from `<ICUBE>`, because it reads its chip files from `chips/`.
 
 ### 3. Get the SDK
 
-Download `IPRO-SDK-V2.4.0.tar.gz` from the release page, compare its checksum
+Download `IPRO-SDK-V2.4.1.tar.gz` from the release page, compare its checksum
 with the one published there, and unpack it:
 
 ```bash
-shasum -a 256 IPRO-SDK-V2.4.0.tar.gz      # Linux: sha256sum
-tar xzf IPRO-SDK-V2.4.0.tar.gz
-cd IPRO-SDK-V2.4.0
+shasum -a 256 IPRO-SDK-V2.4.1.tar.gz      # Linux: sha256sum
+tar xzf IPRO-SDK-V2.4.1.tar.gz
+cd IPRO-SDK-V2.4.1
 cat VERSION.txt
 ```
 
@@ -451,6 +451,14 @@ heap, the FreeRTOS hooks and assert are weak defaults in
 `main.c`; to override a hook (for example `vApplicationIdleHook`), define a
 non-weak version in your own source and the linker picks it.
 
+**Dictionary logging.** With `CONFIG_IPRO_LOG_DICT=y` the `IPRO_LOGx` format
+strings stay in the ELF instead of the flash image, and the board sends short
+binary records (a string number and the arguments) between its `printf` text,
+which saves flash and console time. IPRO Workbench 0.4.0's serial monitor turns
+the records back into text with the application's last build, and says so when
+the board runs another build. `ipro_ble_remote` has `defconfig_dictlog`; see
+`components/utils/README_LOG.md`.
+
 ---
 
 ## Test your application
@@ -538,6 +546,7 @@ dropped); the application's `.config` is left as it is.
 | `ipro_agora_sentino` | `make -C apps/multimedia/ipro_agora_sentino` | Sentino cloud voice: BLE provisioning, Wi-Fi through the FIN card, Agora RTC | 115200 | needs the AOSL core, a Sentino device triple and the FIN-card firmware, see below |
 | `ipro7_uart_rcp` | `make -C apps/networking/thread/ipro7_uart_rcp DEFCONFIG=defconfig_reef` | OpenThread RCP: the 802.15.4 radio of the IPRO6S Thread Border Router, Spinel over UART1 on J_IO pins 13 / 15 | 115200 | `--pt partition_cfg_2M.toml`; leave the microSD slot empty |
 | `ipro_thread_ftd_cli` | `make -C apps/networking/thread/ipro_thread_ftd_cli DEFCONFIG=defconfig_reef` | Thread router / end device with the OpenThread CLI (`ot ...`); the Thread device of the Border Router demo | 115200 | `--pt partition_cfg_2M.toml` |
+| `ipro7_154_sniffer` | `make -C apps/networking/thread/ipro7_154_sniffer` | 802.15.4 sniffer: receives only, streams every frame on one channel (11-26) with RSSI, LQI and time to IPRO Workbench 0.4.0, which saves a pcapng file and opens it in Wireshark | 2000000 (binary stream) | - |
 
 `ipro_reef_teach` is flashed and used as described in
 [IPRO AI Teach](#ipro-ai-teach).
@@ -599,12 +608,14 @@ Contact INTELPRO for the hardware.
 | `ipro_pio_sdh_test`, `ipro_sdio_probe`, `ipro_atbm_probe` | IPRO7 EVB | PIO SD host, SDIO bring-up, ATBM6162 SDIO Wi-Fi probe |
 | `ipro_lp_test` | IPRO7 EVB | PDS entry/exit and wake sources |
 | `ipro_unit_test` | IPRO7 EVB | unit tests for the HAL and the shared components |
-| `ipro6_demo` | IPRO6S EVB | Wi-Fi station / soft-AP; `defconfig_ipro6_lpwifi` adds DTIM power save, `defconfig_ipro6_lp` is the low-power demo |
+| `ipro6_demo` | IPRO6S EVB, IPRO6M EVK | Wi-Fi station / soft-AP; `defconfig_ipro6_lpwifi` adds DTIM power save, `defconfig_ipro6_lp` is the low-power demo, `defconfig_ipro6m_evk_lcd` the IPRO6M EVK LCD, camera and UVC |
 | `ipro6_if_wifi` | IPRO6S EVB, FIN card | Wi-Fi bridge to a host over SDIO (`defconfig_ipro6_sdio`) or USB (`defconfig_ipro6_usb`) |
 | `ipro6_fmac` | IPRO6S EVB | FullMAC firmware for a Linux cfg80211 host (`defconfig_ipro6_fmac`) and its flash loader (`defconfig_ipro6_fmac_loader`); the Linux driver is not part of this package |
 | `ipro6s_thread_border_router` | IPRO6S EVK + Reef V4 (RCP) | Thread Border Router: OpenThread host (Thread 1.4) with an external RCP over UART, Wi-Fi backbone, Border Routing, mDNS / SRP, Border Agent (`defconfig_evk`); its README walks through the three-board demo |
 | `ipro6s_bt_spp` | IPRO6S EVK | Classic Bluetooth Serial Port Profile: echo server for a phone or a computer (`defconfig_evk`) |
 | `ipro6s_bt_a2dp_sink` | IPRO6S EVK | Classic Bluetooth speaker: A2DP sink, SBC decoded to I2S, AVRCP play / pause / next / previous and track title (`defconfig_evk`) |
+| `ipro6m_evk_imagelink` | two IPRO6M EVKs | camera to LCD: 320x176 MJPEG over IPRO NOW (no access point) decoded band by band to the other EVK's LCD; `tools/wifi/imagelink` stands in for either board (`defconfig_ipro6m_evk`) |
+| `ipro6m_evk_bench` | IPRO6M EVK | Bench Kit firmware: iperf 2 Wi-Fi throughput and held power states, driven by `tools/ipro6m_evk_bench` (`defconfig_ipro6m_evk`) |
 
 `ipro7_jpeg_decode/.config` and `ipro7_uvc_cam/.config` build the same
 applications for the IPRO7AI EVK and the IPRO7 EVB.
@@ -809,11 +820,12 @@ with one of these defconfigs:
 
 | Application | Defconfigs |
 |---|---|
-| `ipro6_demo` | `defconfig_ipro6_lpwifi`, `defconfig_ipro6_lp`, `defconfig_ipro6_lpwifi_ota` |
+| `ipro6_demo` | `defconfig_ipro6_lpwifi`, `defconfig_ipro6_lp`, `defconfig_ipro6_lpwifi_ota`, `defconfig_ipro6m_evk_lcd` |
 | `ipro6_if_wifi` | `defconfig_ipro6_sdio`, `defconfig_ipro6_usb`, `defconfig_ipro6_lp` |
 | `ipro6_fmac` | `defconfig_ipro6_fmac`, `defconfig_ipro6_fmac_loader` |
 | `ipro6s_thread_border_router` | `defconfig_evk` |
 | `ipro6s_bt_spp`, `ipro6s_bt_a2dp_sink` | `defconfig_evk` (the RF archive only: no Wi-Fi) |
+| `ipro6m_evk_imagelink`, `ipro6m_evk_bench` | `defconfig_ipro6m_evk` |
 
 ```bash
 make -C apps/platform/ipro6_if_wifi DEFCONFIG=defconfig_ipro6_sdio    # builds in build_ipro6_sdio/
@@ -822,6 +834,14 @@ make -C apps/platform/ipro6_if_wifi DEFCONFIG=defconfig_ipro6_sdio    # builds i
 A plain `make` uses `.config`, which is a copy of the first defconfig. A new
 configuration must keep the Wi-Fi options of one of these defconfigs and its
 `CONFIG_WIRELESS_LIB_VARIANT`; the archives exist only for those.
+
+**IPRO NOW** (`components/wireless/ipro_now`, `include/ipro_now.h`) sends data
+between IPRO6 boards with no access point and no association: the station
+interface stays unconnected on one channel, data goes as unicast 802.11 vendor
+action frames that the MAC acknowledges and retries, and broadcasts find other
+boards. Channel width 20, 10 or 5 MHz (5 MHz by default, for range), a data rate
+per frame, a channel survey and seek; shell commands `inow ...`.
+`ipro6m_evk_imagelink` is the worked example.
 
 IPRO6S images are flashed with IntelProCube 0.7.0.1 or later and
 `--chipname ipro6`; `build_freertos.sh flash` handles IPRO7 only. On the
@@ -950,4 +970,4 @@ port in this SDK, and using AOSL on devices sold to end users (Powered by AOSL).
 The AOSL core is not part of the SDK; fetch it from
 https://github.com/AgoraIO-Community/aosl as shown above.
 
-**SDK version**: IPRO-SDK-V2.4.0 (2026-11-19)
+**SDK version**: IPRO-SDK-V2.4.1 (2026-11-29)

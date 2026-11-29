@@ -39,6 +39,7 @@ uint8_t mfg_efuse_is_macaddr_slot_empty(uint8_t reload);
 int8_t mfg_efuse_write_macaddr_pre(uint8_t mac[6], uint8_t program);
 void mfg_efuse_write_macaddr(void);
 int8_t mfg_efuse_read_macaddr(uint8_t mac[6], uint8_t reload);
+int8_t mfg_efuse_read_macaddr_slt_legacy(uint8_t mac[6], uint8_t reload);
 uint8_t mfg_efuse_is_bz_poweroffset_slot_empty(uint8_t reload);
 int mfg_efuse_write_bz_poweroffset_pre(int8_t pwr_offset[5], uint8_t program);
 void mfg_efuse_write_bz_poweroffset(void);

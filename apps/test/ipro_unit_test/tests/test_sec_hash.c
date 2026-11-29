@@ -41,6 +41,14 @@ static const uint8_t sha256_abc[32] = {
     0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
 };
 
+/* SHA-256 of the empty message */
+static const uint8_t sha256_empty[32] = {
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+    0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+    0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55
+};
+
 static const uint8_t sha1_abc[20] = {
     0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a,
     0xba, 0x3e, 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c,
@@ -146,6 +154,43 @@ TEST_CASE(test_sha256_incremental_update_hw)
     TEST_ASSERT_EQUAL_MEMORY(output_single, hash_out_buf, 32);
 }
 
+/* A zero-length update is a valid no-op (it used to return -1) */
+TEST_CASE(test_hash_update_zero_length)
+{
+    if (!hw_hash_available) { TEST_IGNORE_MESSAGE("HW hash not available"); return; }
+
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_init_ex(&hash_handle, SEC_HASH_MODE_DIRECT, SEC_HASH_SHA256));
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_update(&hash_handle, NULL, 0));
+    TEST_ASSERT_EQUAL_INT(32, sec_hash_finish(&hash_handle, hash_out_buf));
+    sec_hash_deinit(&hash_handle);
+    TEST_ASSERT_EQUAL_MEMORY(sha256_empty, hash_out_buf, 32);
+
+    memcpy(hash_in_buf, "abc", 3);
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_init_ex(&hash_handle, SEC_HASH_MODE_DIRECT, SEC_HASH_SHA256));
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_update(&hash_handle, hash_in_buf, 0));
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_update(&hash_handle, hash_in_buf, 3));
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_update(&hash_handle, hash_in_buf, 0));
+    TEST_ASSERT_EQUAL_INT(32, sec_hash_finish(&hash_handle, hash_out_buf));
+    sec_hash_deinit(&hash_handle);
+    TEST_ASSERT_EQUAL_MEMORY(sha256_abc, hash_out_buf, 32);
+
+    TEST_ASSERT_EQUAL_INT(-1, sec_hash_update(&hash_handle, NULL, 3));
+}
+
+/*
+ * An engine error must reach the caller. Direct-mode SHA-512 rejects input
+ * that is not 8-byte aligned; this used to be reported as success.
+ */
+TEST_CASE(test_hash_update_reports_engine_error)
+{
+    if (!hw_hash_available) { TEST_IGNORE_MESSAGE("HW hash not available"); return; }
+
+    memcpy(hash_in_buf, "xabc", 4);
+    TEST_ASSERT_EQUAL_INT(0, sec_hash_init_ex(&hash_handle, SEC_HASH_MODE_DIRECT, SEC_HASH_SHA512));
+    TEST_ASSERT_EQUAL_INT(-1, sec_hash_update(&hash_handle, hash_in_buf + 1, 3));
+    sec_hash_deinit(&hash_handle);
+}
+
 /* Test suite runner */
 void test_sec_hash_run(void)
 {
@@ -162,4 +207,6 @@ void test_sec_hash_run(void)
     RUN_TEST(test_hw_sha256_abc);
     RUN_TEST(test_sha1_abc_hw);
     RUN_TEST(test_sha256_incremental_update_hw);
+    RUN_TEST(test_hash_update_zero_length);
+    RUN_TEST(test_hash_update_reports_engine_error);
 }

@@ -549,7 +549,9 @@
 /* 0x1D0 : pwm_cfg0 */
 #define GLB_PWM_CFG0_OFFSET                                     (0x1D0)
 
-/* 0x1E0 : pdm_cfg0 */
+/* 0x1E0 : pdm_cfg0
+ * Not on IPRO6 silicon at this offset: 0x1E0 is dbi_cfg0 (see below), so reg_pdm_io_sel here would be
+ * dbi_clk_div bit 0. Nothing in the SDK calls GLB_Set_PDM_IO_Sel(). */
 #define GLB_PDM_CFG0_OFFSET                                     (0x1E0)
 #define GLB_REG_PDM_IO_SEL                                      GLB_REG_PDM_IO_SEL
 #define GLB_REG_PDM_IO_SEL_POS                                  (0U)
@@ -557,8 +559,12 @@
 #define GLB_REG_PDM_IO_SEL_MSK                                  (((1ULL<<GLB_REG_PDM_IO_SEL_LEN)-1)<<GLB_REG_PDM_IO_SEL_POS)
 #define GLB_REG_PDM_IO_SEL_UMSK                                 (~(((1ULL<<GLB_REG_PDM_IO_SEL_LEN)-1)<<GLB_REG_PDM_IO_SEL_POS))
 
-/* 0x1F0 : dbi_cfg0 */
-#define GLB_DBI_CFG0_OFFSET                                     (0x1F0)
+/* 0x1E0 : dbi_cfg0
+ * The register sheet's "### addr=0x1F0" is a comment: the touch / kys / timer / pmu / mpu / mmu blocks
+ * between 0x1E4 and 0x24C are commented out, so dbi_cfg0 sits at 0x1E0 (0x2000_01E0 in the design map,
+ * GLB_BASE + 0x1E0 here). 0x1F0 reads 0 and ignores writes. Reset 0x103: MUXPLL 160M / (3 + 1) = 40 MHz.
+ * Verified 2026-11-26 on the IPRO6M EVK: div 3 / 1 / 0 -> 19.8 / 39.2 / 77.7 Mbit/s on DBI Type-C. */
+#define GLB_DBI_CFG0_OFFSET                                     (0x1E0)
 #define GLB_DBI_CLK_DIV                                         GLB_DBI_CLK_DIV
 #define GLB_DBI_CLK_DIV_POS                                     (0U)
 #define GLB_DBI_CLK_DIV_LEN                                     (5U)
@@ -7023,7 +7029,8 @@ struct  glb_reg {
     /* 0x1e4  reserved */
     uint8_t RESERVED0x1e4[12];
 
-    /* 0x1F0 : dbi_cfg0 */
+    /* 0x1F0 : dbi_cfg0 -- layout from the sheet; on silicon this register is at 0x1E0 (the pdm_cfg0 slot),
+     * use GLB_DBI_CFG0_OFFSET rather than this member */
     union {
         struct {
             uint32_t dbi_clk_div                    :  5; /* [ 4: 0],        r/w,        0x3 */

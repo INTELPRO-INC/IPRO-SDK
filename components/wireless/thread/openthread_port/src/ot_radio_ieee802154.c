@@ -1821,8 +1821,9 @@ extern int AON_Set_Xtal_CapCode(uint8_t capIn, uint8_t capOut);
 extern uint8_t EF_Ctrl_Is_CapCode_Empty(uint8_t slot, uint8_t reload);
 extern int EF_Ctrl_Read_CapCode_Opt(uint8_t slot, uint8_t *code, uint8_t reload);
 /* `radio_xtal [capin [capout]]`: RF crystal load-capacitance trim (the
- * carrier frequency): show the live value and the eFuse calibration slots,
- * or set a new value (runtime only, not stored). */
+ * carrier frequency): show the live value and the eFuse calibration, or set
+ * a new value (runtime only, not stored). IPRO7 has one eFuse capcode, slot
+ * 0 (the "xtal" trim, tracker/ipro7#435). */
 static int cmd_radio_xtal(int argc, char **argv)
 {
     uint32_t cfg2 = *(volatile uint32_t *)RADIO_XTAL_CFG2_REG;
@@ -1836,12 +1837,10 @@ static int cmd_radio_xtal(int argc, char **argv)
     printf("xtal capcode in=%lu out=%lu\n",
            (unsigned long)((cfg2 >> RADIO_XTAL_CAPIN_POS) & 0xffu),
            (unsigned long)((cfg2 >> RADIO_XTAL_CAPOUT_POS) & 0xffu));
-    for (uint8_t slot = 0; slot < 3; slot++) {
-        uint8_t code = 0;
-        uint8_t empty = EF_Ctrl_Is_CapCode_Empty(slot, 1);
-        int rc = EF_Ctrl_Read_CapCode_Opt(slot, &code, 1);
-        printf("efuse capcode slot %u: %s code=%u rc=%d\n", slot, empty ? "empty" : "set", code, rc);
-    }
+    uint8_t code = 0;
+    uint8_t empty = EF_Ctrl_Is_CapCode_Empty(0, 1);
+    int rc = EF_Ctrl_Read_CapCode_Opt(0, &code, 1);
+    printf("efuse capcode: %s code=%u rc=%d\n", empty ? "empty" : "set", code, rc);
     return 0;
 }
 #endif

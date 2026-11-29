@@ -89,6 +89,21 @@ config TEST_EVENT
     help
       Enable tests for IPRO event loop component.
 
+config TEST_SEC_PKA
+    bool "PKA Tests (ECDSA / ECDH / modular exponentiation)"
+    default n
+    help
+      Enable known-answer tests for hal_sec_ecdsa.h and hal_sec_dsa.h on
+      the public-key accelerator.
+
+config TEST_MBEDTLS_HW
+    bool "mbedTLS Hardware Port Tests"
+    default n
+    help
+      Enable tests for the IPRO7 mbedTLS hardware ports. Needs
+      COMPONENTS_MBEDTLS_ENABLE and the MBEDTLS_*_USE_HW options of the
+      ports under test in .config.
+
 endmenu
 
 menu "Test Runner Options"

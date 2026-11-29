@@ -39,6 +39,8 @@ add_subdirectory(ipro_coex)
 endif()
 add_subdirectory(macsw)
 add_subdirectory(wifi6)
+# IPRO NOW: connectionless link between IPRO6 boards on the Wi-Fi stack above
+add_subdirectory(ipro_now)
 endif()
 
 # ATBM6162 (Altobeam OCEANUS) external Wi-Fi 6 over SDIO — independent of the

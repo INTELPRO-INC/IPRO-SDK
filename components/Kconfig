@@ -51,6 +51,7 @@ osource "components/imu/Kconfig"
 
 # Board libraries (drivers for the peripherals soldered to a specific board)
 osource "components/board/ipro7ai_evk/Kconfig"
+osource "components/board/ipro6m_evk/Kconfig"
 
 # On-device tool-calling model (tools/ipro_llm)
 osource "components/ipro_llm/Kconfig"

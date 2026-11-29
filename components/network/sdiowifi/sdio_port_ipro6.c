@@ -66,7 +66,7 @@ void sdio_glb_reset(void)
  * un-gate the SDU/SMID AHB clock. */
 void sdio_gpio_init(void)
 {
-    GLB_GPIO_Cfg_Type gpio_cfg;
+    GLB_GPIO_Cfg_Type gpio_cfg = {0};
 
     gpio_cfg.drive    = 1;
     gpio_cfg.smtCtrl  = 1;

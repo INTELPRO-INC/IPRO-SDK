@@ -1,0 +1,5 @@
+# IPRO6M EVK image link (tracker/ipro6#76): one EVK films and sends JPEG frames over Wi-Fi, another
+# shows them. Settings (soft-AP name, LAN for development) are not Kconfig options: they live in
+# src/link_config.h and the gitignored link_local_config.h (see link_local_config.h.example).
+menu "IPRO6M EVK Image Link"
+endmenu

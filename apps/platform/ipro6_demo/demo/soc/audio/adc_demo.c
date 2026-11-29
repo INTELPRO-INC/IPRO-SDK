@@ -180,7 +180,7 @@ static dma_device_t dac_dma_dev = {
 void replay_record(uint32_t *p_u32addr, uint32_t bufsize, uint32_t sample_freq)
 {
     int ret = 0;
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
 
     dac_device_t dac0 = {
         .caps = COMMON_CAPS_DMA_TX,
@@ -301,7 +301,7 @@ static void adc_get_val_proc(void *arg)
 
 static int cmd_adc_test(int argc, char **argv)
 {
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
     adc_channel_cfg_t adc_channel_cfg;
     uint8_t posChList[] = { ADC_SAMPLE_CHANNEL };
     uint8_t negChList[] = { ADC_CHANNEL_GND };

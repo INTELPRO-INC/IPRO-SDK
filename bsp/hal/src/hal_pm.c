@@ -1254,6 +1254,108 @@ static uint64_t s_pds_gpio_wake_mask;
 static uint8_t  s_pds_gpio_wake_trig[PDS_GPIO_GROUP_SET_GPIO40_GPIO43 + 1];
 static uint32_t s_pds_gpio_wake_groups;
 
+/*
+ * PDS_GPIO_INT_MASK and PDS_GPIO_STAT are packed: bits [9:0] are GPIO0..9 and
+ * bits [31:10] are GPIO20..41 - GPIO10..19 have no PDS interrupt (register
+ * table; same mapping as the vendor PDS_Set_GPIO_Pad_IntMask). The PU/PD/IE
+ * registers are one bit per pin. Using the pin number as the bit left every
+ * GPIO20..41 wake masked: Reef V4 SW4 (GPIO27) never woke, because bit 27 is
+ * GPIO37. GPIO0..9 map to themselves, which is why GPIO5/6/7 always worked.
+ */
+static inline uint32_t pm_pds_gpio_int_bit(uint8_t pin)
+{
+    return (pin <= 9U) ? pin : (uint32_t)(pin - 10U);
+}
+
+/*
+ * HBN pin wake into PDS, for the pads PDS has no interrupt group for
+ * (GPIO10..19). Measured on a Reef V4 (IPRO7AI) with the shell's m/p
+ * commands, driving a pad low under AON control and reading HBN_IRQ_STAT
+ * with every pin unmasked:
+ *   - HBN_PAD_CTRL_0/1 (AON control, IE/SMT, PU/PD/OE) are indexed pin - 10.
+ *   - HBN_IRQ_MODE.hbn_pin_wakeup_mask [14:4] and HBN_IRQ_STAT [10:0] are
+ *     indexed pin - 10 too (GPIO10 = bit 0, GPIO11 = bit 1). drv_hbn.h's
+ *     HBN_INT_GPIO9 = 0 order does not hold on IPRO7.
+ *   - Status bits 2..10 read active at idle (pads not under AON input
+ *     control), so all eleven mask bits stay set except the armed ones; with
+ *     only ten masked the part woke ~0.1 s after entering PDS.
+ *   - hbn_pin_wakeup_option [15] = 1 restricts pin wake to HBN mode, and it
+ *     read 1 at run time: it is cleared here or PDS never sees the pin.
+ *   - hbn_pin_wakeup_mode follows the register table (1010 = async low),
+ *     not drv_hbn.h's HBN_GPIO_INT_Trigger_Type (6 = 0110, not async).
+ * The pin wake drives HBN_IRQ_OUT, which PDS takes as a wake source.
+ * Verified on GPIO10/11 (Reef SW3/SW5) only; GPIO12..17 follow the same
+ * index but are untested.
+ */
+static uint16_t s_pds_hbn_wake_bits;
+
+int pm_pds_hbn_pin_wakeup_set(uint8_t pin)
+{
+    if (pin < 10U || pin > 17U) {
+        return -1;
+    }
+    s_pds_hbn_wake_bits |= (uint16_t)(1U << (pin - 10U));
+    return 0;
+}
+
+void pm_pds_hbn_pin_wakeup_clear(void)
+{
+    s_pds_hbn_wake_bits = 0U;
+}
+
+void pm_pds_hbn_pin_release(uint8_t pin)
+{
+    uint32_t bit, v;
+
+    if (pin < 10U || pin > 17U) {
+        return;
+    }
+    bit = 1UL << (pin - 10U);
+    v = readl(HBN_BASE + HBN_PAD_CTRL_0_OFFSET);
+    v &= ~((bit << HBN_REG_EN_AON_CTRL_GPIO_7_0_POS) | (bit << HBN_REG_AON_GPIO_IE_SMT_POS));
+    writel(v, HBN_BASE + HBN_PAD_CTRL_0_OFFSET);
+    v = readl(HBN_BASE + HBN_PAD_CTRL_1_OFFSET);
+    v &= ~((bit << HBN_REG_AON_GPIO_PU_POS) | (bit << HBN_REG_AON_GPIO_PD_POS) |
+           (bit << HBN_REG_AON_GPIO_OE_POS));
+    writel(v, HBN_BASE + HBN_PAD_CTRL_1_OFFSET);
+    writel(readl(HBN_BASE + HBN_IRQ_MODE_OFFSET) | (0x7FFU << 4), HBN_BASE + HBN_IRQ_MODE_OFFSET);
+    writel(bit, HBN_BASE + HBN_IRQ_CLR_OFFSET);
+    writel(0x0U, HBN_BASE + HBN_IRQ_CLR_OFFSET);
+}
+
+/* After the blanket mask/clear in pm_pds_mode_enter(): the pads input (IE/SMT)
+ * with pull-up under AON control, async LOW level (HBN has no clock for the
+ * sync modes), unmasked, not limited to HBN, and HBN_IRQ_OUT as a PDS wake
+ * source. The AON control survives the wake reset: hand the pad back to GLB
+ * with pm_pds_hbn_pin_release() before using it as a GPIO again. */
+static void pm_pds_hbn_pin_wakeup_arm(void)
+{
+    uint32_t v;
+    uint32_t aon = s_pds_hbn_wake_bits;
+
+    if (aon == 0U) {
+        return;
+    }
+    v = readl(HBN_BASE + HBN_PAD_CTRL_1_OFFSET);
+    v &= ~(aon << HBN_REG_AON_GPIO_OE_POS);
+    v &= ~(aon << HBN_REG_AON_GPIO_PD_POS);
+    v |= aon << HBN_REG_AON_GPIO_PU_POS;
+    writel(v, HBN_BASE + HBN_PAD_CTRL_1_OFFSET);
+    v = readl(HBN_BASE + HBN_PAD_CTRL_0_OFFSET);
+    v |= aon << HBN_REG_AON_GPIO_IE_SMT_POS;
+    v |= aon << HBN_REG_EN_AON_CTRL_GPIO_7_0_POS;
+    writel(v, HBN_BASE + HBN_PAD_CTRL_0_OFFSET);
+
+    v = readl(HBN_BASE + HBN_IRQ_MODE_OFFSET);
+    v &= ~0xFU;
+    v |= 0xAU;                                     /* async low level */
+    v |= 0x7FFU << 4;                              /* mask all eleven ... */
+    v &= ~((uint32_t)s_pds_hbn_wake_bits << 4);    /* ... but the armed ones */
+    v &= ~(1U << 15);                              /* not HBN-only */
+    writel(v, HBN_BASE + HBN_IRQ_MODE_OFFSET);
+    PDS_Wakeup_Src_En(PDS_WAKEUP_SRC_HBN_IRQ_OUT, 1);
+}
+
 static int pm_pds_gpio_group(uint8_t pin, PDS_GPIO_GROUP_SET_Type *grp)
 {
     if (pin <= 3U)                     { *grp = PDS_GPIO_GROUP_SET_GPIO0_GPIO3;   return 0; }
@@ -1348,11 +1450,11 @@ void pm_pds_gpio_wakeup_dump(void)
     uint32_t trig = readl(PDS_BASE + PDS_GPIO_INT_SET_OFFSET);
     uint32_t pu   = readl(PDS_BASE + PDS_GPIO_PU_SET_OFFSET);
 
-    printf("\r\nPDS_GPIO_STAT     0x%08lx  (pad level as PDS sees it)\r\n",
+    printf("\r\nPDS_GPIO_STAT     0x%08lx  (interrupt status, [9:0] GPIO0-9, [31:10] GPIO20-41)\r\n",
            (unsigned long)stat);
     printf("PDS_GPIO_IE_SET   0x%08lx  (1 = input buffer on)\r\n",
            (unsigned long)ie);
-    printf("PDS_GPIO_INT_MASK 0x%08lx  (1 = masked)\r\n",
+    printf("PDS_GPIO_INT_MASK 0x%08lx  (1 = masked, same packing as STAT)\r\n",
            (unsigned long)mask);
     printf("PDS_GPIO_INT_SET  0x%08lx  (4 bits per group of pins)\r\n",
            (unsigned long)trig);
@@ -1364,10 +1466,13 @@ void pm_pds_gpio_wakeup_dump(void)
            PDS_Get_Wakeup_Src(PDS_WAKEUP_SRC_PDS_IO_INT),
            PDS_Get_Wakeup_Src(PDS_WAKEUP_SRC_HBN_IRQ_OUT),
            PDS_Get_Wakeup_Src(PDS_WAKEUP_SRC_WDG_TIMEOUT));
-    for (uint8_t pin = 5U; pin <= 7U; pin++) {
-        printf("  GPIO%u  pds_level %lu  pds_int %d\r\n", pin,
-               (unsigned long)((stat >> pin) & 1U),
-               PDS_Get_GPIO_Pad_IntStatus((PDS_GPIO_Type)pin));
+    for (uint8_t pin = 0U; pin <= 41U; pin++) {
+        if ((s_pds_gpio_wake_mask & ((uint64_t)1U << pin)) == 0U) {
+            continue;
+        }
+        printf("  GPIO%u  pds_int %lu  masked %lu\r\n", pin,
+               (unsigned long)((stat >> pm_pds_gpio_int_bit(pin)) & 1U),
+               (unsigned long)((mask >> pm_pds_gpio_int_bit(pin)) & 1U));
     }
 }
 
@@ -1377,7 +1482,7 @@ int pm_pds_gpio_wakeup_source(void)
         if ((s_pds_gpio_wake_mask & ((uint64_t)1U << pin)) == 0U) {
             continue;
         }
-        if (PDS_Get_GPIO_Pad_IntStatus((PDS_GPIO_Type)pin)) {
+        if (readl(PDS_BASE + PDS_GPIO_STAT_OFFSET) & (1U << pm_pds_gpio_int_bit(pin))) {
             return (int)pin;
         }
     }
@@ -1416,9 +1521,9 @@ static void pm_pds_gpio_wakeup_arm(void)
     }
 
     /*
-     * Unmask the armed pins. PDS_GPIO_INT_MASK is one bit per GPIO and no
-     * driver function touches it, so it keeps its reset value - everything
-     * masked. Programming the trigger alone leaves the interrupt permanently
+     * Unmask the armed pins. PDS_GPIO_INT_MASK has one bit per PDS-capable
+     * GPIO (packed, see pm_pds_gpio_int_bit()) and no driver function touches
+     * it, so it keeps its reset value - everything masked. Programming the trigger alone leaves the interrupt permanently
      * suppressed, which is what a correctly configured pad that still never
      * wakes looks like.
      */
@@ -1426,7 +1531,7 @@ static void pm_pds_gpio_wakeup_arm(void)
         uint32_t mask = readl(PDS_BASE + PDS_GPIO_INT_MASK_OFFSET);
         for (uint8_t pin = 0U; pin <= 41U; pin++) {
             if ((s_pds_gpio_wake_mask & ((uint64_t)1U << pin)) != 0U) {
-                mask &= ~(1U << pin);       /* 0 = unmasked */
+                mask &= ~(1U << pm_pds_gpio_int_bit(pin));  /* 0 = unmasked */
             }
         }
         writel(mask, PDS_BASE + PDS_GPIO_INT_MASK_OFFSET);
@@ -1580,6 +1685,7 @@ void pm_pds_mode_enter(enum pm_pds_sleep_level pds_level, uint32_t sleep_time)
 #endif
     /* After the blanket clear, so the arm is not immediately wiped. */
     pm_pds_gpio_wakeup_arm();
+    pm_pds_hbn_pin_wakeup_arm();
     PM_ARM_STEP(6);
     pm_pds_hbn_arm_diag[0] = readl(HBN_BASE + HBN_CTL_OFFSET);
     pm_pds_hbn_arm_diag[1] = readl(HBN_BASE + HBN_IRQ_STAT_OFFSET);

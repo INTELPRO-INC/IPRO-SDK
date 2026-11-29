@@ -2570,6 +2570,7 @@ int ATTR_TCM_SECTION SF_Cfg_Init_Ext_Flash_Gpio(uint8_t extFlashPin)
     cfg.drive = 2;
     cfg.smtCtrl = 1;
     cfg.gpioFun = GPIO_FUN_FLASH;
+    cfg.outputMode = 0;
 
     if (extFlashPin == 0) {
         gpiopins[0] = IPRO_EXTFLASH_CLK0_GPIO;
@@ -2620,6 +2621,7 @@ int ATTR_TCM_SECTION SF_Cfg_Deinit_Ext_Flash_Gpio(uint8_t extFlashPin)
     cfg.drive = 1;
     cfg.smtCtrl = 1;
     cfg.gpioFun = GPIO_FUN_GPIO;
+    cfg.outputMode = 0;
 
     if (extFlashPin == 0) {
         gpiopins[0] = IPRO_EXTFLASH_CLK0_GPIO;

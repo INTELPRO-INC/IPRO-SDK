@@ -69,18 +69,32 @@ SET(MABI "ilp32f")
 # The patched (vendor) GCC supports: -mtune=intelpro-ipro7, xxldsp/xxldspn2x extensions
 # Standard GCC only supports the standard extensions + zifencei (for fence.i instruction)
 # Note: Always re-detect to avoid stale cache issues in CI environments
-execute_process(
-    COMMAND ${CMAKE_C_COMPILER} -march=rv32imafc_xxldsp -mtune=intelpro-ipro7 -mabi=ilp32f -x c -c /dev/null -o /dev/null
-    OUTPUT_QUIET ERROR_QUIET
-    RESULT_VARIABLE _vendor_test_result
-)
+# The probe compiles a real file in the build tree: /dev/null does not exist on
+# Windows, so probing with it reported the vendor GCC as standard there.
+# The IPRO7 pipeline model is -mtune=intelpro-ipro7 in the macOS/Linux GCC 14 and
+# Windows GCC 13; the Windows GCC 14.2.1 build names the same model ipro-7-series
+# (identical code) and rejects intelpro-ipro7, so both names are tried.
+set(_vendor_probe "${CMAKE_BINARY_DIR}/CMakeFiles/ipro_vendor_probe.c")
+file(WRITE "${_vendor_probe}" "")
+set(_vendor_mtune "")
+foreach(_tune intelpro-ipro7 ipro-7-series)
+    execute_process(
+        COMMAND ${CMAKE_C_COMPILER} -march=rv32imafc_xxldsp -mtune=${_tune} -mabi=ilp32f -c "${_vendor_probe}" -o "${_vendor_probe}.o"
+        OUTPUT_QUIET ERROR_QUIET
+        RESULT_VARIABLE _vendor_test_result
+    )
+    if(_vendor_test_result EQUAL 0)
+        set(_vendor_mtune "${_tune}")
+        break()
+    endif()
+endforeach()
 
-if(_vendor_test_result EQUAL 0)
-    message(STATUS "[toolchain] Vendor toolchain detected - enabling xxldsp and mtune=intelpro-ipro7")
+if(_vendor_mtune)
+    message(STATUS "[toolchain] Vendor toolchain detected - enabling xxldsp and mtune=${_vendor_mtune}")
     SET(MARCH_EXT "_zba_zbb_zbc_zbs_xxldsp")
     SET(MARCH_EXT_DSP "_zba_zbb_zbc_zbs_xxldspn2x")
     SET(MARCH_EXT_DSP_LIB "${MARCH_EXT_DSP}")
-    set(_MTUNE_FLAG "-mtune=intelpro-ipro7")
+    set(_MTUNE_FLAG "-mtune=${_vendor_mtune}")
 else()
     message(STATUS "[toolchain] Standard toolchain detected - using standard extensions only")
     SET(MARCH_EXT "_zba_zbb_zbc_zbs_zifencei")

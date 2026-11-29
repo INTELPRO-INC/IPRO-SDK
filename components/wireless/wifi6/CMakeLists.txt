@@ -233,6 +233,20 @@ __component_add_compile_definitions(-DCFG_MFP)
 __component_add_compile_definitions(-DCFG_HSU=0)
 __component_add_compile_definitions(-DCFG_CRYPTO)
 # __component_add_compile_definitions(-DCFG_FHOST_MONITOR)
+# Monitor mode (wifi_mgmr_sniffer_*, raw 802.11 links) as an opt-in: it moves 0x24B40408 off the
+# legacy value (see above), so builds that do not ask for it keep the legacy setting.
+if(CONFIG_WIFI_MONITOR)
+__component_add_compile_definitions(-DCFG_FHOST_MONITOR)
+endif()
+# More management-frame descriptors for raw 802.11 links (default NX_VIRT_DEV_MAX = 2)
+if(CONFIG_WIFI_RAW_TXFRAME_CNT)
+__component_add_compile_definitions(-DCFG_TXFRAME_CNT=${CONFIG_WIFI_RAW_TXFRAME_CNT})
+endif()
+# Buffers for raw management frames longer than NX_TXFRAME_LEN (384 B), one per such frame in
+# flight (1600 B each, default 1)
+if(DEFINED CONFIG_WIFI_RAW_LONG_CNT)
+__component_add_compile_definitions(-DCFG_MGMT_LONG_CNT=${CONFIG_WIFI_RAW_LONG_CNT})
+endif()
 # Phase 2A.52 NULL: CONFIG_NO_STDOUT_DEBUG regresses 0x24B40408 from 0x008 to 0x028.
 # # __component_add_compile_definitions(-DCONFIG_NO_STDOUT_DEBUG)
 # Sigma-DUT certification needs TG (traffic generator) which adds ~6KB

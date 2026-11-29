@@ -62,7 +62,7 @@ static inline GLB_UART_SIG_FUN_Type uart_rxd_sig(int id)
 
 void esp32_hw_uart_init(void)
 {
-    GLB_GPIO_Cfg_Type uart_gpio;
+    GLB_GPIO_Cfg_Type uart_gpio = {0};
 
     /* TX GPIO - UART function, output, pull-up */
     uart_gpio.gpioPin  = CONFIG_ESP32_WIFI_GPIO_TX;
@@ -115,7 +115,7 @@ void esp32_hw_uart_enable_rx(void)
 void esp32_hw_reset(void)
 {
 #if CONFIG_ESP32_WIFI_GPIO_EN >= 0
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
 
     cfg.gpioPin  = CONFIG_ESP32_WIFI_GPIO_EN;
     cfg.gpioFun  = 11; /* GPIO function */

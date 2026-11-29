@@ -34,6 +34,15 @@ int sec_gmac_start(sec_gmac_handle_t *handle, const uint8_t key[16])
         return -1;
     }
 
+    /*
+     * Write back and drop any cached copy of the handle before using its
+     * non-cacheable alias. A caller that cleared or copied the handle through
+     * its cacheable address (memset, struct assignment, mbedtls_gcm_init())
+     * leaves dirty lines; evicted later, they would overwrite the key and the
+     * running GHASH value the engine keeps in link_cfg.
+     */
+    L1C_DCACHE_CLEAN_INVALID_RANGE(handle, sizeof(*handle));
+
     /* Get non-cacheable address for link_cfg */
     SEC_Eng_GMAC_Link_Config_Type *nc_link_cfg =
         (SEC_Eng_GMAC_Link_Config_Type *)hal_get_noncacheable_addr(&handle->link_cfg);
@@ -101,6 +110,9 @@ int sec_gmac_update(sec_gmac_handle_t *handle, const uint8_t *input, uint32_t in
 
     /* Process remaining partial block (padded with zeros) */
     if (rem > 0) {
+        /* tmp_buf can share a cache line with the caller's data: write back
+         * a dirty copy now, not after the engine has been given the block */
+        L1C_DCACHE_CLEAN_INVALID_RANGE(handle->tmp_buf, sizeof(handle->tmp_buf));
         memcpy(nc_tmp_buf, input + len, rem);
         memset(nc_tmp_buf + rem, 0, 16 - rem);
         ret = Sec_Eng_GMAC_Link_Work((uint32_t)nc_link_cfg, nc_tmp_buf, 16, nc_tmp_buf);

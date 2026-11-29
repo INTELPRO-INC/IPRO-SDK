@@ -90,6 +90,15 @@ config DEMO_LCD
     help
       Enable LCD display demo: lcd_demo.
 
+config DEMO_LCD_ILI9341_DBI
+    bool "LCD panel: ILI9341 240x320 on DBI Type C (IPRO6M EVK J_LCD14)"
+    default n
+    depends on DEMO_LCD
+    help
+      Drive the 2.8" 14-pin ILI9341 SPI module (LCDWIKI MSP2807 type) on the IPRO6M EVK V1.0
+      J_LCD14 socket instead of the ILI9488: DBI Type C GPIO4-7, reset GPIO9, backlight GPIO24.
+      Adds the lcd9341 shell command (bring-up test).
+
 config DEMO_EMAC
     bool "Ethernet MAC demo"
     default y

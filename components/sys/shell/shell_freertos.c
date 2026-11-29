@@ -182,16 +182,16 @@ static void shell_uart_callback(void *dev, void *args, uint32_t size, uint32_t e
 static void shell_task(void *pvParameters)
 {
     uint8_t data;
-    uint32_t len;
 
     /* Enable UART RX FIFO and RTO interrupts via HAL */
     uart_ioctl(shell_uart_index, UART_CTRL_SET_INT, (void *)(UART_RX_FIFO_IT | UART_RTO_IT));
 
     while (1) {
         if (xSemaphoreTake(sem_shell, portMAX_DELAY) == pdTRUE) {
-            len = Ring_Buffer_Get_Length(&shell_rb);
-            for (uint32_t i = 0; i < len; i++) {
-                Ring_Buffer_Read_Byte(&shell_rb, &data);
+            /* Drain byte by byte, each read under the lock. Never loop on a
+             * length taken up front: Read_Byte returns 0 on an empty ring and
+             * leaves `data` as it was, so a wrong length replays that byte. */
+            while (Ring_Buffer_Read_Byte(&shell_rb, &data) != 0) {
                 shell_handler(data);
             }
         }
@@ -215,31 +215,40 @@ void shell_uart_reinit(void)
     uart_ioctl(shell_uart_index, UART_CTRL_SET_INT, (void *)(UART_RX_FIFO_IT | UART_RTO_IT));
 }
 
-#if defined(CONFIG_DEBUG_CONSOLE_USB)
 /* shell_rb lock/unlock: a short interrupt-masking critical section, safe from
- * both task and ISR context. Needed only when the USB CDC console mirrors the
- * shell -- it adds a SECOND ISR producer (cdc_out_cb) to shell_rb alongside the
- * UART RX ISR, breaking the single-producer lock-free SPSC assumption. The saved
- * mask lives in one static: the section is non-preemptible (interrupts masked)
- * so lock()/unlock() pairs cannot nest. */
+ * both task and ISR context. Always on: the ring's length is computed from four
+ * fields (two indices, two mirrors) read one by one, and a producer interrupt
+ * that wraps the ring between those reads makes the reader see the old mirror
+ * with the new index -- a length near 2^32. With a USB console feeding
+ * shell_exe_cmd() from its OUT interrupt this happened every few minutes of
+ * steady input: the shell replayed the last character at priority 20 and every
+ * lower task starved (sample replay over a USB console, 2026-11-18). A second ISR producer
+ * (UART RX next to a USB console) needs it too. The saved mask lives in one
+ * static: the section is non-preemptible (interrupts masked) so lock()/unlock()
+ * pairs cannot nest with each other (shell_exe_cmd's own outer mask around them
+ * is fine: it restores its own saved key). */
 static UBaseType_t s_shell_rb_key;
 static void shell_rb_lock(void)   { s_shell_rb_key = portSET_INTERRUPT_MASK_FROM_ISR(); }
 static void shell_rb_unlock(void) { portCLEAR_INTERRUPT_MASK_FROM_ISR(s_shell_rb_key); }
-#endif
 
 void shell_init_with_task(int uart_index)
 {
+    /* Start once. ipro_platform_init() already calls this under CONFIG_SHELL;
+     * a second call would re-create sem_shell and the ring buffer under the
+     * running shell task and hand xTaskCreateStatic() the TCB and stack that
+     * task still owns. */
+    if (shell_handle != NULL) {
+        printf("shell: already running on UART%d, ignoring init on UART%d\r\n",
+               shell_uart_index, uart_index);
+        return;
+    }
+
     sem_shell = xSemaphoreCreateBinaryStatic(&sem_shell_buf);
     xSemaphoreGive(sem_shell);
     shell_uart_index = uart_index;
 
-#if defined(CONFIG_DEBUG_CONSOLE_USB)
-    /* USB console adds a 2nd ISR producer to shell_rb -- serialize all access. */
     Ring_Buffer_Init(&shell_rb, shell_buffer, sizeof(shell_buffer),
                      shell_rb_lock, shell_rb_unlock);
-#else
-    Ring_Buffer_Init(&shell_rb, shell_buffer, sizeof(shell_buffer), NULL, NULL);
-#endif
 
     /* Register UART RX callback */
     uart_set_callback(shell_uart_index, (void *)shell_uart_callback);

@@ -204,13 +204,6 @@ static void ili9488_dbi_realchip_init_gpio(void)
     uint8_t num;
     uint8_t ucFuncType;
 
-    printf("ili9488_dbi_realchip_init_gpio bf 0x%08x = 0x%08x \r\n", 0x200008d4, *(unsigned int *)0x200008d4);
-    printf("ili9488_dbi_realchip_init_gpio bf 0x%08x = 0x%08x \r\n", 0x200008d8, *(unsigned int *)0x200008d8);
-    printf("ili9488_dbi_realchip_init_gpio bf 0x%08x = 0x%08x \r\n", 0x200008dc, *(unsigned int *)0x200008dc);
-    printf("ili9488_dbi_realchip_init_gpio bf 0x%08x = 0x%08x \r\n", 0x200008e0, *(unsigned int *)0x200008e0);
-
-    //memset(&gpiopins[0], 0, sizeof(gpiopins));
-
     gpiopins[ 0] = ILI9488_DBI_WR_PIN;
     gpiopins[ 1] = ILI9488_DBI_CS_PIN;
     gpiopins[ 2] = ILI9488_DBI_RD_PIN;
@@ -230,27 +223,18 @@ static void ili9488_dbi_realchip_init_gpio(void)
     cfg.gpioFun = ucFuncType;
 
     for (uint8_t i = 0; i < num; i++) {
+        uint32_t addr = GLB_BASE + GLB_GPIO_CFG0_OFFSET + 4 * (uint32_t)gpiopins[i];
+
         cfg.gpioPin = gpiopins[i];
         cfg.gpioMode = GPIO_MODE_AF;
         GLB_GPIO_Init(&cfg);
+
+        /* GLB_GPIO_Init() clears the pad output enable for GPIO_MODE_AF; the DBI pads drive the
+         * panel, so set it (same fix-up as ili9341_dbi.c). This used to be a raw write of
+         * 0x401742 to 0x200008D4-0x200008E0, which is not the GPIO cfg block on IPRO6
+         * (GLB_BASE is 0x30000000). */
+        writel(reg_set_bit(readl(addr), GLB_REG_GPIO_0_OE), addr);
     }
-
-    printf("ili9488_dbi_realchip_init_gpio af 0x%08x = 0x%08x \r\n", 0x200008d4, *(unsigned int *)0x200008d4);
-    printf("ili9488_dbi_realchip_init_gpio af 0x%08x = 0x%08x \r\n", 0x200008d8, *(unsigned int *)0x200008d8);
-    printf("ili9488_dbi_realchip_init_gpio af 0x%08x = 0x%08x \r\n", 0x200008dc, *(unsigned int *)0x200008dc);
-    printf("ili9488_dbi_realchip_init_gpio af 0x%08x = 0x%08x \r\n", 0x200008e0, *(unsigned int *)0x200008e0);
-
-
-     *(unsigned int *)0x200008d4=0x401742;
-     *(unsigned int *)0x200008d8=0x401742;
-     *(unsigned int *)0x200008dc=0x401742;
-     *(unsigned int *)0x200008e0=0x401742;
-
-    printf("ili9488_dbi_realchip_init_gpio manual set 0x%08x = 0x%08x \r\n", 0x200008d4, *(unsigned int *)0x200008d4);
-    printf("ili9488_dbi_realchip_init_gpio manual set 0x%08x = 0x%08x \r\n", 0x200008d8, *(unsigned int *)0x200008d8);
-    printf("ili9488_dbi_realchip_init_gpio manual set 0x%08x = 0x%08x \r\n", 0x200008dc, *(unsigned int *)0x200008dc);
-    printf("ili9488_dbi_realchip_init_gpio manual set 0x%08x = 0x%08x \r\n", 0x200008e0, *(unsigned int *)0x200008e0);
-
 }
 #endif
 
@@ -403,7 +387,9 @@ int ili9488_dbi_draw_is_busy(void)
  */
 int ili9488_dbi_init()
 {
-    GLB_Set_DBI_CLK(ENABLE, GLB_DBI_CLK_MCU_MUXPLL_160M, 0);
+    /* div 3 = 40 MHz DBI clock, the speed this driver was verified at: until GLB_DBI_CFG0_OFFSET was
+     * corrected (0x1F0 -> 0x1E0) this call did nothing and the reset value 0x103 applied */
+    GLB_Set_DBI_CLK(ENABLE, GLB_DBI_CLK_MCU_MUXPLL_160M, 3);
 
     ili9488_dbi_peripheral_init();
 

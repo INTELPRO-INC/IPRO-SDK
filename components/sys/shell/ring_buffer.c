@@ -52,12 +52,15 @@ void Ring_Buffer_Reset(Ring_Buffer_Type *rbType)
 
 uint32_t Ring_Buffer_Write(Ring_Buffer_Type *rbType, const uint8_t *data, uint32_t length)
 {
-    uint32_t sizeRemained = Ring_Buffer_Get_Empty_Length(rbType);
+    uint32_t sizeRemained;
     uint32_t indexRemained;
 
     if (rbType->lock != NULL) {
         rbType->lock();
     }
+
+    /* Under the lock: the length reads four fields one by one. */
+    sizeRemained = Ring_Buffer_Get_Empty_Length(rbType);
 
     if (sizeRemained == 0) {
         if (rbType->unlock != NULL) {
@@ -120,12 +123,15 @@ uint32_t Ring_Buffer_Write_Byte(Ring_Buffer_Type *rbType, const uint8_t data)
 
 uint32_t Ring_Buffer_Read(Ring_Buffer_Type *rbType, uint8_t *data, uint32_t length)
 {
-    uint32_t size = Ring_Buffer_Get_Length(rbType);
+    uint32_t size;
     uint32_t indexRemained;
 
     if (rbType->lock != NULL) {
         rbType->lock();
     }
+
+    /* Under the lock: the length reads four fields one by one. */
+    size = Ring_Buffer_Get_Length(rbType);
 
     if (!size) {
         if (rbType->unlock != NULL) {

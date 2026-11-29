@@ -15,6 +15,7 @@
 #include "mbedtls/ecdh.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/bignum.h"
+#include "mbedtls/platform_util.h"
 #include "hal_sec_ecdsa.h"
 #include <string.h>
 
@@ -90,6 +91,10 @@ int mbedtls_ecdh_gen_public(mbedtls_ecp_group *grp, mbedtls_mpi *d, mbedtls_ecp_
             return ret;
     }
 
+    ret = mbedtls_ecp_check_privkey(grp, d);
+    if (ret != 0)
+        return ret;
+
     /* Initialize hardware */
     ret = sec_ecdh_init(&g_ecdh_handle, ecp_type);
     if (ret != 0)
@@ -104,6 +109,7 @@ int mbedtls_ecdh_gen_public(mbedtls_ecp_group *grp, mbedtls_mpi *d, mbedtls_ecp_
 
     /* Compute public key: Q = d * G */
     ret = sec_ecdh_get_public_key(&g_ecdh_handle, priv_words, pub_x_words, pub_y_words);
+    mbedtls_platform_zeroize(priv_words, sizeof(priv_words));
     if (ret != 0) {
         sec_ecdh_deinit(&g_ecdh_handle);
         return MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
@@ -170,6 +176,16 @@ int mbedtls_ecdh_compute_shared(mbedtls_ecp_group *grp, mbedtls_mpi *z,
         return ret;
     }
 
+    /* The checks mbedtls_ecp_mul() makes on the software path; the HAL
+     * rejects an off-curve peer point too, but without an mbedTLS code. */
+    ret = mbedtls_ecp_check_privkey(grp, d);
+    if (ret != 0)
+        return ret;
+
+    ret = mbedtls_ecp_check_pubkey(grp, Q);
+    if (ret != 0)
+        return ret;
+
     /* Initialize hardware */
     ret = sec_ecdh_init(&g_ecdh_handle, ecp_type);
     if (ret != 0)
@@ -184,13 +200,10 @@ int mbedtls_ecdh_compute_shared(mbedtls_ecp_group *grp, mbedtls_mpi *z,
 
     /* Convert peer's public key to words */
     ret = mpi_to_words(&Q->X, peer_x_words, 8);
+    if (ret == 0)
+        ret = mpi_to_words(&Q->Y, peer_y_words, 8);
     if (ret != 0) {
-        sec_ecdh_deinit(&g_ecdh_handle);
-        return ret;
-    }
-
-    ret = mpi_to_words(&Q->Y, peer_y_words, 8);
-    if (ret != 0) {
+        mbedtls_platform_zeroize(priv_words, sizeof(priv_words));
         sec_ecdh_deinit(&g_ecdh_handle);
         return ret;
     }
@@ -198,6 +211,7 @@ int mbedtls_ecdh_compute_shared(mbedtls_ecp_group *grp, mbedtls_mpi *z,
     /* Compute shared secret: shared = d * Q */
     ret = sec_ecdh_get_encrypt_key(&g_ecdh_handle, peer_x_words, peer_y_words,
                                     priv_words, shared_x_words, shared_y_words);
+    mbedtls_platform_zeroize(priv_words, sizeof(priv_words));
     if (ret != 0) {
         sec_ecdh_deinit(&g_ecdh_handle);
         return MBEDTLS_ERR_ECP_HW_ACCEL_FAILED;
@@ -205,13 +219,10 @@ int mbedtls_ecdh_compute_shared(mbedtls_ecp_group *grp, mbedtls_mpi *z,
 
     /* Convert X coordinate to MPI (shared secret) */
     ret = words_to_mpi(z, shared_x_words, 8);
-    if (ret != 0) {
-        sec_ecdh_deinit(&g_ecdh_handle);
-        return ret;
-    }
-
+    mbedtls_platform_zeroize(shared_x_words, sizeof(shared_x_words));
+    mbedtls_platform_zeroize(shared_y_words, sizeof(shared_y_words));
     sec_ecdh_deinit(&g_ecdh_handle);
-    return 0;
+    return ret;
 }
 #endif /* MBEDTLS_ECDH_COMPUTE_SHARED_ALT */
 

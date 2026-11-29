@@ -64,6 +64,14 @@ void usb_console_notify_event(uint8_t event);
  */
 uint32_t usb_console_write(const void *buf, uint32_t len);
 
+/* Bytes queued for the IN endpoint and not yet handed to USB. A writer that must not lose
+ * output (a bulk dump) waits for this to drop before writing more; 0 when disabled. */
+uint32_t usb_console_tx_pending(void);
+
+/* Priority of the task that feeds the IN endpoint (default 2, below the application);
+ * 0 puts the default back. May be called before usb_console_init()/attach(). */
+void usb_console_set_tx_priority(uint32_t prio);
+
 /* True once the host has set the CDC configuration (port open-able). */
 bool usb_console_is_connected(void);
 

@@ -168,7 +168,18 @@ int sec_hash_deinit(sec_hash_handle_t *handle)
 
 int sec_hash_update(sec_hash_handle_t *handle, const void *buffer, uint32_t size)
 {
-    if (!handle || !buffer || size == 0) {
+    int ret;
+
+    if (!handle) {
+        return -1;
+    }
+
+    /* Hashing nothing is valid (mbedTLS and others pass empty chunks) */
+    if (size == 0) {
+        return 0;
+    }
+
+    if (!buffer) {
         return -1;
     }
 
@@ -200,28 +211,32 @@ int sec_hash_update(sec_hash_handle_t *handle, const void *buffer, uint32_t size
                                        sizeof(SEC_Eng_SHA_Link_Config_Type));
     }
 
+    /* The driver returns TIMEOUT when the engine stays busy, and ERROR for
+     * input it cannot take (direct-mode SHA-384/512 needs 8-byte aligned
+     * input); the hash state is then unusable. */
     if (handle->mode == SEC_HASH_MODE_DIRECT) {
         /* Direct mode: use driver API */
         if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
-            Sec_Eng_SHA512_Update(&handle->sha512_ctx, SHA_ID, (uint8_t *)buffer, size);
+            ret = Sec_Eng_SHA512_Update(&handle->sha512_ctx, SHA_ID, (uint8_t *)buffer, size);
         } else {
-            Sec_Eng_SHA256_Update(&handle->sha256_ctx, SHA_ID, (uint8_t *)buffer, size);
+            ret = Sec_Eng_SHA256_Update(&handle->sha256_ctx, SHA_ID, (uint8_t *)buffer, size);
         }
     } else {
         /* Link mode: use link API */
         if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
-            Sec_Eng_SHA512_Link_Update(&handle->link.sha512_link_ctx, SHA_ID, buffer, size);
+            ret = Sec_Eng_SHA512_Link_Update(&handle->link.sha512_link_ctx, SHA_ID, buffer, size);
         } else {
-            Sec_Eng_SHA256_Link_Update(&handle->link.sha256_link_ctx, SHA_ID, buffer, size);
+            ret = Sec_Eng_SHA256_Link_Update(&handle->link.sha256_link_ctx, SHA_ID, buffer, size);
         }
     }
 
-    return 0;
+    return (ret == SUCCESS) ? 0 : -1;
 }
 
 int sec_hash_finish(sec_hash_handle_t *handle, void *buffer)
 {
     int ret;
+    int drv_ret;
 
     if (!handle || !buffer) {
         return -1;
@@ -247,17 +262,22 @@ int sec_hash_finish(sec_hash_handle_t *handle, void *buffer)
     if (handle->mode == SEC_HASH_MODE_DIRECT) {
         /* Direct mode: use driver API */
         if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
-            Sec_Eng_SHA512_Finish(&handle->sha512_ctx, SHA_ID, buffer);
+            drv_ret = Sec_Eng_SHA512_Finish(&handle->sha512_ctx, SHA_ID, buffer);
         } else {
-            Sec_Eng_SHA256_Finish(&handle->sha256_ctx, SHA_ID, buffer);
+            drv_ret = Sec_Eng_SHA256_Finish(&handle->sha256_ctx, SHA_ID, buffer);
         }
     } else {
         /* Link mode: use link API */
         if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
-            Sec_Eng_SHA512_Link_Finish(&handle->link.sha512_link_ctx, SHA_ID, buffer);
+            drv_ret = Sec_Eng_SHA512_Link_Finish(&handle->link.sha512_link_ctx, SHA_ID, buffer);
         } else {
-            Sec_Eng_SHA256_Link_Finish(&handle->link.sha256_link_ctx, SHA_ID, buffer);
+            drv_ret = Sec_Eng_SHA256_Link_Finish(&handle->link.sha256_link_ctx, SHA_ID, buffer);
         }
+    }
+
+    /* An engine timeout leaves a partial or stale digest in buffer */
+    if (drv_ret != SUCCESS) {
+        return -1;
     }
 
     return ret;

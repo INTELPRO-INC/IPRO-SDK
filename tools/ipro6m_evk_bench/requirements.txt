@@ -1,0 +1,4 @@
+# PC side of the IPRO6M EVK bench (Python 3.9 or later)
+pyserial>=3.5
+# Only for --meter ppk2 (Nordic Power Profiler Kit II)
+ppk2-api>=0.9.2

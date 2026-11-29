@@ -27,15 +27,13 @@
 #include "shell.h"
 #include "hal_common.h"
 
-#include "hal_dma.h"
 #include "semphr.h"
 #include "usbd_event_common.h"
 #include "compiler/common.h"
 
 #define VIDEO_IN_EP 0x81
 
-static SemaphoreHandle_t dma_complete_sem = NULL;
-static uint32_t current_transfer_len = 0;
+static SemaphoreHandle_t tx_done_sem = NULL;
 static struct usbd_interface intf0;
 static struct usbd_interface intf1;
 
@@ -220,10 +218,17 @@ void usbd_video_close(uint8_t intf)
     iso_tx_busy = false;
 }
 
+/* USB ISR: the vDMA finished one usbd_ep_start_write(). */
 void usbd_video_iso_callback(uint8_t ep, uint32_t nbytes)
 {
+    BaseType_t woken = pdFALSE;
+
     //USB_LOG_RAW("actual in len:%ld\r\n", nbytes);
     iso_tx_busy = false;
+    if (tx_done_sem != NULL) {
+        xSemaphoreGiveFromISR(tx_done_sem, &woken);
+        portYIELD_FROM_ISR(woken);
+    }
 }
 
 static struct usbd_endpoint video_in_ep = {
@@ -231,82 +236,33 @@ static struct usbd_endpoint video_in_ep = {
     .ep_addr = VIDEO_IN_EP
 };
 
-static void dma_usb_callback(void *dev, uint32_t event)
+/*
+ * IPRO6: usbd_ep_start_write() hands the whole payload buffer to the USB vDMA, which splits it into
+ * wMaxPacketSize packets and reports completion through usbd_video_iso_callback(). The IPRO7 USB
+ * driver instead needs a DMA channel feeding the EP FIFO (usbd_ep_enable_dma_tx /
+ * usbd_ep_get_tx_fifo_addr / usbd_ep_trigger_ready), which the IPRO6 driver does not provide.
+ */
+static void usb_video_tx_init(void)
 {
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-
-    if (event == HAL_DMA_INT_COMPLETE) {
-        /* Give semaphore from ISR */
-        xSemaphoreGiveFromISR(dma_complete_sem, &xHigherPriorityTaskWoken);
-        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    if (tx_done_sem == NULL) {
+        tx_done_sem = xSemaphoreCreateBinary();
     }
 }
 
-static dma_device_t usb_dma_dev = {
-    .id = DMA0_ID,
-    .ch = DMA0_CH1_INDEX,
-    .transfer_mode = DMA_LLI_ONCE_MODE,
-    .direction = DMA_MEMORY_TO_PERIPH,
-    .src_req = DMA_REQUEST_NONE,
-    .dst_req = DMA_REQUEST_USB_EP1,
-    .src_addr_inc = DMA_ADDR_INCREMENT_ENABLE,
-    .dst_addr_inc = DMA_ADDR_INCREMENT_DISABLE,
-    .src_burst_size = DMA_BURST_INCR16,
-    .dst_burst_size = DMA_BURST_INCR1,
-    .src_width = DMA_TRANSFER_WIDTH_8BIT,
-    .dst_width = DMA_TRANSFER_WIDTH_8BIT,
-    .lli_cfg = NULL,
-    .callback = dma_usb_callback,
-};
-
-static void dma_usb_init(void)
-{
-    /* Create semaphore for DMA completion */
-    if (dma_complete_sem == NULL) {
-        dma_complete_sem = xSemaphoreCreateBinary();
-    }
-
-    /* Configure DMA0_CH1 for USB EP1 TX using dma_setConfig */
-    dma_setConfig(&usb_dma_dev);
-    dma_init(DMA0_ID, DMA0_CH1_INDEX);
-
-    /* Enable DMA interrupt */
-    dma_ioctl(DMA0_ID, DMA0_CH1_INDEX, DMA_CTRL_SET_INT, NULL);
-    dma_ioctl(DMA0_ID, DMA0_CH1_INDEX, DMA_CTRL_SET_CALLBACK, dma_usb_callback);
-
-    /* Enable DMA TX for EP1 in USB controller */
-    usbd_ep_enable_dma_tx(VIDEO_IN_EP);
-}
-
-static int dma_usb_write(const uint8_t *data, uint32_t len)
+/* Start one transfer; does not wait for it. */
+static int usb_video_write(const uint8_t *data, uint32_t len)
 {
     int ret;
 
-    current_transfer_len = len;
-
-    /* Clean cache for DMA */
     L1C_DCACHE_CLEAN_RANGE((unsigned long)data, len);
-
-    /* Reload and start DMA */
-    ret = dma_reload(DMA0_ID, DMA0_CH1_INDEX, (uint32_t)(uintptr_t)data, usbd_ep_get_tx_fifo_addr(VIDEO_IN_EP), len, NULL);
-    if (ret != 0)
-        return ret;
-
-    dma_channel_start(DMA0_ID, DMA0_CH1_INDEX);
-
-    /* Set EP1 Ready to trigger USB transmission (which pulls from DMA) */
-    usbd_ep_trigger_ready(VIDEO_IN_EP);
-
-    /* Wait for DMA completion via semaphore */
-    if (xSemaphoreTake(dma_complete_sem, portMAX_DELAY) == pdTRUE) {
-        /* Notify stack - Note: Isoc (UVC) endpoints don't generate EP1_DONE interrupt,
-         * so we must manually call the completion handler */
-        usbd_event_ep_in_complete_handler(VIDEO_IN_EP | 0x80, current_transfer_len);
-        return 0;
-    } else {
-        /* Timeout */
-        return -1;
+    (void)xSemaphoreTake(tx_done_sem, 0); /* drop a stale completion */
+    iso_tx_busy = true;
+    ret = usbd_ep_start_write(VIDEO_IN_EP, data, len);
+    if (ret != 0) {
+        iso_tx_busy = false;
     }
+
+    return ret;
 }
 
 void vdo_start_proc(void *arg)
@@ -314,26 +270,23 @@ void vdo_start_proc(void *arg)
     uint32_t out_len;
     //int ret;
 
-    dma_usb_init();
+    usb_video_tx_init();
 
     memset(packet_buffer, 0, 10 * 1024);
 
     while (1) {
         if (tx_flag) {
             usbd_video_mjpeg_payload_fill((uint8_t *)jpeg_data, sizeof(jpeg_data), packet_buffer, &out_len);
-            L1C_DCACHE_CLEAN_RANGE((unsigned long)packet_buffer, out_len);
-            iso_tx_busy = true;
 
-            // ret = usbd_ep_start_write(VIDEO_IN_EP, packet_buffer, out_len);
-            dma_usb_write(packet_buffer, out_len);
-
-            //printf("packet_buffer: %p, out_len = %ld, ret = %d\r\n", packet_buffer, out_len, ret);
-
-            while (iso_tx_busy) {
-                if (tx_flag == 0) {
-                    break;
+            if (usb_video_write(packet_buffer, out_len) == 0) {
+                if (xSemaphoreTake(tx_done_sem, pdMS_TO_TICKS(100)) != pdTRUE) {
+                    iso_tx_busy = false; /* host stopped polling: try again */
                 }
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(1));
             }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
     vTaskDelete(NULL);
@@ -367,9 +320,7 @@ void stream_send_jpg(uint32_t addr, uint32_t size)
     if (tx_flag && !iso_tx_busy) {
         L1C_DCACHE_CLEAN_INVALID_RANGE((unsigned long)addr, (unsigned long)size);
         usbd_video_mjpeg_payload_fill((uint8_t *)addr, size, mm_packet_buffer, &out_len);
-        iso_tx_busy = true;
-
-        dma_usb_write(mm_packet_buffer, out_len);
+        (void)usb_video_write(mm_packet_buffer, out_len);
     }
 }
 
@@ -382,7 +333,7 @@ void stream_uvc_init(void)
 
     usbd_initialize();
 
-    dma_usb_init();
+    usb_video_tx_init();
 
 #ifdef CONFIG_LINK_FLASH // in flash, bss section in ocram and this buffer would overflow, use malloc
     mm_packet_buffer = pvPortMalloc(mm_packet_buffer_size);

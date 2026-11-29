@@ -1657,6 +1657,19 @@ int GLB_Set_Chip_Clock_Out1_Sel(GLB_CHIP_CLK_OUT_1_Type clkOutType)
     return SUCCESS;
 }
 
+/* Not in the ROM table and drv_glb.c is not built with CONFIG_USE_ROM_DRIVERS,
+ * so hal_cam.c failed to link without this copy (same body as drv_glb.c). */
+int GLB_Set_SPI2DVP_State(uint8_t enable)
+{
+    uint32_t tmpVal;
+
+    tmpVal = readl(GLB_BASE + GLB_PARM_CFG0_OFFSET);
+    tmpVal = reg_set_bits(tmpVal, GLB_SPI2DVP_EN, enable);
+    writel(tmpVal, GLB_BASE + GLB_PARM_CFG0_OFFSET);
+
+    return SUCCESS;
+}
+
 int GLB_Set_Chip_Clock_Out2_Sel(GLB_CHIP_CLK_OUT_2_Type clkOutType)
 {
     uint32_t tmpVal;

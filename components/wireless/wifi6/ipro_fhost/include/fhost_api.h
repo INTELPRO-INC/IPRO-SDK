@@ -868,6 +868,24 @@ uint32_t fhost_send_80211_frame(int fvif_idx, const uint8_t *frame, uint32_t len
                                 int no_cck, cb_fhost_tx cfm_cb, void *cfm_cb_arg);
 
 /**
+ * Raw 802.11 frame at a given rate, for links without association (IPRO NOW): no CCK, nothing printed
+ * when the MAC refuses it (not on its channel, out of descriptors) - the caller counts that.
+ *
+ * @param rate -1 for the default rate, else (format_mod << 8) | index: format 0 with a HW rate index
+ *             (4 = 6 Mbps .. 11 = 54 Mbps), format 2 with an HT MCS 0..7
+ * @return 0 when the MAC took the frame (cfm_cb follows), -1 otherwise (no cfm_cb)
+ * Call from a task below the Wi-Fi task's priority.
+ */
+int fhost_send_80211_frame_raw(int fvif_idx, const uint8_t *frame, uint32_t length, int rate,
+                               cb_fhost_tx cfm_cb, void *cfm_cb_arg);
+
+/**
+ * Vendor-specific action frames (category 127) whose OUI is oui go to cb instead of the management
+ * frame callback; cb NULL stops it. One registration at a time. cb runs in the Wi-Fi RX task.
+ */
+void fhost_rx_set_vendor_action_cb(const uint8_t oui[3], cb_fhost_rx cb, void *arg);
+
+/**
  ****************************************************************************************
  * @brief Start FTM measurements on a given interface
  *

@@ -1,0 +1,14 @@
+
+>>> bench info
+ipro /> bench info
+bench: IPRO6M EVK bench firmware 1.0.0
+bench: chip IPRO6M package QFN56 flash 4MB mac c2:74:15:00:01:20
+bench: sleep clock RC32K, cpu 240 MHz, free heap 70000 B
+bench: link down
+
+>>> bench info
+ipro /> bench info
+bench: IPRO6M EVK bench firmware 1.0.0
+bench: chip IPRO6M package QFN56 flash 4MB mac c2:74:15:00:01:20
+bench: sleep clock RC32K, cpu 240 MHz, free heap 70000 B
+bench: link down

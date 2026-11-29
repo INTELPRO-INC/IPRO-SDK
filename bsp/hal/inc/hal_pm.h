@@ -267,6 +267,25 @@ void pm_pds_gpio_wakeup_dump(void);
 int pm_pds_gpio_wakeup_source(void);
 
 /**
+ * @brief Arm GPIO10..17 as an async LOW-level wake for the next
+ *        pm_pds_mode_enter(), through the HBN pin wake and HBN_IRQ_OUT (IPRO7).
+ *
+ * For the pads PDS has no interrupt group for. The pad is held with a pull-up
+ * under AON control during sleep; that control survives the wake reset, so call
+ * pm_pds_hbn_pin_release() before using the pin as a GPIO again. Verified on
+ * GPIO10/11 (Reef V4 SW3/SW5).
+ *
+ * @return 0, or -1 for a pin outside GPIO10..17
+ */
+int pm_pds_hbn_pin_wakeup_set(uint8_t pin);
+
+/** @brief Disarm every pin armed by pm_pds_hbn_pin_wakeup_set() (IPRO7). */
+void pm_pds_hbn_pin_wakeup_clear(void);
+
+/** @brief Hand GPIO10..17 back to GLB after an HBN pin wake (IPRO7). */
+void pm_pds_hbn_pin_release(uint8_t pin);
+
+/**
  * @brief Override the next PDS RTC compare with an absolute AON RTC target.
  *
  * The override is one-shot and is consumed by pm_pds_mode_enter(). Passing

@@ -85,6 +85,14 @@ static const uint8_t glb_cgen0_bit1[] = {
     [GLB_AHB_CLOCK_IP_BT_BLE_NORMAL]  = 22 + 1,
     [GLB_AHB_CLOCK_IP_RF_TOP]         = 23 + 1,
     [GLB_AHB_CLOCK_IP_MM_MISC]        = 24 + 1,
+    /* The MJPEG codec has no gate of its own: it sits behind mm_misc. Measured
+     * 2026-11-26 on an IPRO6M EVK: with bit 24 clear, reads of 0x3001A000 /
+     * 0x3001A100 return stale bus data and every decode times out; with it set
+     * they read the codec's registers. DVP2AXI (0x30018000) reads the same
+     * either way. Mapped here so the SDK's own GLB_PER_Clock_UnGate(
+     * GLB_AHB_CLOCK_MJPEG) callers (mjpeg/mjdec demos) work without a camera
+     * running. Gating MJPEG gates everything behind mm_misc. */
+    [GLB_AHB_CLOCK_IP_MJPEG]          = 24 + 1,
     [GLB_AHB_CLOCK_IP_DBI]            = 25 + 1,
     [GLB_AHB_CLOCK_IP_SPI2]           = 26 + 1,
 };

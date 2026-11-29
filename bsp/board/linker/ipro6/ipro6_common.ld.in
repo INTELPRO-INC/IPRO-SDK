@@ -107,6 +107,11 @@ SECTIONS
 
     /* RT-Thread FinSH shell symbol tables */
     . = ALIGN(4);
+    /* CONFIG_IPRO_LOG_DICT links with --build-id: the note lands here, in flash, so the firmware
+     * can tell a monitor which ELF it came from. Empty (no bytes) in every other build. */
+    __ipro_build_id_start = .;
+    KEEP(*(.note.gnu.build-id))
+    __ipro_build_id_end = .;
     __rt_init_start = .;
     KEEP(*(SORT(.rti_fn*)))
     __rt_init_end = .;
@@ -416,8 +421,18 @@ SECTIONS
   /* Calculate total nocache size (in cacheable address space units) */
   __nocache_total_size = (__nocache_noinit_end - __NOCACHE_ADDR_OFFSET) - __ocram_cacheable_end;
 
-  /* Stack after nocache region in physical OCRAM */
-  __stack_start_addr = __ocram_cacheable_end + __nocache_total_size;
+  /* Stack after nocache region in physical OCRAM, but never across the 704 B
+   * of boot2 parameters at 0x11010000: Boot2_Param_Save() runs on this stack
+   * before .data/.bss init, so a stack whose top lands in the block overwrites
+   * it. An app whose data ends just below the block (within __stack_size + 16)
+   * gets its stack moved to the end of the block; every other layout is
+   * unchanged. */
+  __boot2_param_lo = 0x11010000;
+  __boot2_param_hi = 0x11010000 + 704;
+  __stack_start_raw = __ocram_cacheable_end + __nocache_total_size;
+  __stack_start_addr = (__stack_start_raw < __boot2_param_hi &&
+                        __stack_start_raw + __stack_size + 16 > __boot2_param_lo)
+                       ? __boot2_param_hi : __stack_start_raw;
 
   .stack __stack_start_addr (NOLOAD) :
   {
@@ -435,9 +450,11 @@ SECTIONS
   /* Boot2_Param_Save() runs on this stack and copies into
    * .nocache_noinit_ram before .data/.bss init; neither may cover the
    * 704 B of boot2 parameters at 0x11010000. */
-  ASSERT(_sp <= 0x11010000 ||
-         __nocache_noinit_start - __NOCACHE_ADDR_OFFSET >= 0x11010000 + 704,
-         "startup stack or nocache noinit overlaps the boot2 parameters")
+  ASSERT(_sp <= __boot2_param_lo || __stack_start_addr >= __boot2_param_hi,
+         "startup stack overlaps the boot2 parameters")
+  ASSERT(__nocache_noinit_end - __NOCACHE_ADDR_OFFSET <= __boot2_param_lo ||
+         __nocache_noinit_start - __NOCACHE_ADDR_OFFSET >= __boot2_param_hi,
+         "nocache noinit overlaps the boot2 parameters")
 
 @NVDS_SECTION@
 
@@ -553,4 +570,10 @@ SECTIONS
   PROVIDE( __nocache_ram_addr = __nocache_ram_start );
   PROVIDE( __nocache_ram_size = __nocache_total_size );
 
+  /* CONFIG_IPRO_LOG_DICT: the IPRO_LOGx format strings. Not loaded (INFO): they stay in the ELF,
+   * where the monitor reads them; a string's offset here is its id on the wire. */
+  .ipro_logfmt 0 (INFO) :
+  {
+    KEEP(*(.ipro_logfmt))
+  }
 }

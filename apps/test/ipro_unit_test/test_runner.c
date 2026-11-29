@@ -162,6 +162,12 @@ extern void test_sec_trng_run(void);
 #ifdef CONFIG_TEST_SEC_GMAC
 extern void test_sec_gmac_run(void);
 #endif
+#ifdef CONFIG_TEST_SEC_PKA
+extern void test_sec_pka_run(void);
+#endif
+#ifdef CONFIG_TEST_MBEDTLS_HW
+extern void test_mbedtls_hw_run(void);
+#endif
 
 /* --- BLE tests --- */
 #ifdef CONFIG_TEST_BLE
@@ -269,6 +275,12 @@ static const test_suite_t test_suites[] = {
 #endif
 #ifdef CONFIG_TEST_SEC_GMAC
     { .name = "sec_gmac",  .group = TEST_GROUP_CRYPTO, .run = test_sec_gmac_run },
+#endif
+#ifdef CONFIG_TEST_SEC_PKA
+    { .name = "sec_pka",   .group = TEST_GROUP_CRYPTO, .run = test_sec_pka_run },
+#endif
+#ifdef CONFIG_TEST_MBEDTLS_HW
+    { .name = "mbedtls_hw", .group = TEST_GROUP_CRYPTO, .run = test_mbedtls_hw_run },
 #endif
 
     /* ---- BLE tests ---- */

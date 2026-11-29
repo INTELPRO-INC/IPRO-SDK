@@ -28,7 +28,7 @@
 #if !defined(CONFIG_FPGA)
 static void I2C_GPIO_Init(void)
 {
-    GLB_GPIO_Cfg_Type cfg;
+    GLB_GPIO_Cfg_Type cfg = {0};
     uint8_t gpio_pins[2];
     int i;
 

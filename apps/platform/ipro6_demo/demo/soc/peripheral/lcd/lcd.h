@@ -51,7 +51,11 @@
 */
 
 /* Select screen Type */
+#if defined(CONFIG_DEMO_LCD_ILI9341_DBI)
+#define LCD_DBI_ILI9341 /* IPRO6M EVK V1.0: 2.8" 14-pin ILI9341 module on J_LCD14 (DBI Type C, GPIO4-7) */
+#else
 #define LCD_DBI_ILI9488 /*LCD_SPI_ST7796*/ /*LCD_SPI_ILI9341*/ /*LCD_SPI_ILI9488*/  /*LCD_DPI_ILI9488*/ /*LCD_DBI_ILI9488 */
+#endif
 
 #define LCD_INTERFACE_SPI       1
 #define LCD_INTERFACE_DBI       2
@@ -69,6 +73,15 @@
 #define LCD_H                        ILI9488_DBI_H
 #define LCD_COLOR_DEPTH              ILI9488_DBI_COLOR_DEPTH
 #define _LCD_FUNC_DEFINE(_func, ...) ili9488_dbi_##_func(__VA_ARGS__)
+
+#elif defined LCD_DBI_ILI9341
+
+#include "mipi_dbi/ili9341_dbi.h"
+#define LCD_INTERFACE_TYPE           LCD_INTERFACE_DBI
+#define LCD_W                        ILI9341_DBI_W
+#define LCD_H                        ILI9341_DBI_H
+#define LCD_COLOR_DEPTH              ILI9341_DBI_COLOR_DEPTH
+#define _LCD_FUNC_DEFINE(_func, ...) ili9341_dbi_##_func(__VA_ARGS__)
 
 #elif defined LCD_DISP_QSPI_GC9C01
 

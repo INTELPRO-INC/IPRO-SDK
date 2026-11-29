@@ -25,8 +25,25 @@
 #define PWM_INT_TIMEOUT_COUNT  (160 * 1000)
 #define PWM_STOP_TIMEOUT_COUNT (160 * 1000)
 
+/*
+ * PWM_INT_Type starts at PWM_INT_CH0L = 1, but the interrupt status, mask and
+ * clear bits start at PWM_CH0L_INT_POS = 0. Every conversion from one to the
+ * other goes through PWM_INT_BIT(), so the callback table, the dispatcher and
+ * mask/clear/status all use the same slot (tracker/ipro7#434).
+ */
+#define PWM_INT_BIT(intType) ((uint32_t)(intType) - (uint32_t)PWM_INT_CH0L)
+#define PWM_INT_SRC_NUM      (PWM_INT_BIT(PWM_INT_REPT) + 1U)
+#define PWM_INT_ALL_MSK      ((1U << PWM_INT_SRC_NUM) - 1U)
+
+_Static_assert(PWM_INT_BIT(PWM_INT_CH0L) == PWM_CH0L_INT_POS, "CH0L bit");
+_Static_assert(PWM_INT_BIT(PWM_INT_CH3H) == PWM_CH3H_INT_POS, "CH3H bit");
+_Static_assert(PWM_INT_BIT(PWM_INT_PRDE) == PWM_PRDE_INT_POS, "PRDE bit");
+_Static_assert(PWM_INT_BIT(PWM_INT_BRK) == PWM_BRK_INT_POS, "BRK bit");
+_Static_assert(PWM_INT_BIT(PWM_INT_REPT) == PWM_REPT_INT_POS, "REPT bit");
+
 #ifndef DRV_USE_HAL_DRIVER
-static intCallback_Type *PWMIntCbfArra[PWMx_ID_MAX][PWM_INT_ALL] = {
+/* Indexed by status-bit position, i.e. PWM_INT_BIT(intType). */
+static intCallback_Type *PWMIntCbfArra[PWMx_ID_MAX][PWM_INT_SRC_NUM] = {
     { NULL }
 };
 #endif
@@ -54,9 +71,9 @@ static int PWM_IntHandler(IRQn_Type intPeriph)
         if (((reg_get_bits(tmpVal0, PWM_MC0_INT_STS) & (1 << PWM_MC0_INT_STS_POS)) != 0)) {
             tmpVal1 = readl(PWMx + PWM_MC0_INT_STS_OFFSET);
             maskVal = readl(PWMx + PWM_MC0_INT_MASK_OFFSET);
-            for (intIndex = 0; intIndex < PWM_INT_ALL; intIndex++) {
+            for (intIndex = 0; intIndex < PWM_INT_SRC_NUM; intIndex++) {
                 if (((1 << intIndex) & tmpVal1) && (((1 << intIndex) & maskVal) == 0)) {
-                    if (intIndex == PWM_INT_REPT) {
+                    if (intIndex == PWM_REPT_INT_POS) {
                         if (reg_get_bits(readl(PWMx + PWM_MC0_CONFIG0_OFFSET), PWM_STOP_ON_REPT) == 1) {
                             PWMx_Disable(id);
                         }
@@ -940,15 +957,15 @@ void PWM_Int_Mask(PWMx_ID_Type id, PWM_INT_Type intType, int intMask)
     tmpVal = readl(PWMx + PWM_MC0_INT_MASK_OFFSET);
     if (intType == PWM_INT_ALL) {
         if (intMask == UNMASK) {
-            tmpVal &= ~((1U << (PWM_INT_ALL - 1)) - 1);
+            tmpVal &= ~PWM_INT_ALL_MSK;
         } else {
-            tmpVal |= ((1U << (PWM_INT_ALL - 1)) - 1);
+            tmpVal |= PWM_INT_ALL_MSK;
         }
     } else {
         if (intMask == UNMASK) {
-            tmpVal &= ~(1U << (intType - 1));
+            tmpVal &= ~(1U << PWM_INT_BIT(intType));
         } else {
-            tmpVal |= (1U << (intType - 1));
+            tmpVal |= (1U << PWM_INT_BIT(intType));
         }
     }
     writel(tmpVal, PWMx + PWM_MC0_INT_MASK_OFFSET);
@@ -965,9 +982,9 @@ void PWM_Int_Clear(PWMx_ID_Type id, PWM_INT_Type intType)
     tmpVal = readl(PWMx + PWM_MC0_INT_CLEAR_OFFSET);
 
     if (intType == PWM_INT_ALL) {
-        tmpVal = ((1U << (PWM_INT_ALL - 1)) - 1);
+        tmpVal = PWM_INT_ALL_MSK;
     } else {
-        tmpVal = (1U << (intType - 1));
+        tmpVal = (1U << PWM_INT_BIT(intType));
     }
     writel(tmpVal, PWMx + PWM_MC0_INT_CLEAR_OFFSET);
 }
@@ -989,7 +1006,7 @@ int PWM_Int_Status_Get(PWMx_ID_Type id, PWM_INT_Type intType)
             return RESET;
         }
     } else {
-        if (tmpVal & (1 << (intType - 1))) {
+        if (tmpVal & (1U << PWM_INT_BIT(intType))) {
             return SET;
         } else {
             return RESET;
@@ -1000,7 +1017,12 @@ int PWM_Int_Status_Get(PWMx_ID_Type id, PWM_INT_Type intType)
 #ifndef DRV_USE_HAL_DRIVER
 void PWM_Int_Callback_Install(PWMx_ID_Type id, uint32_t intType, intCallback_Type *cbFun)
 {
-    PWMIntCbfArra[id][intType] = cbFun;
+    /* One source per call; PWM_INT_ALL has no slot of its own. */
+    if ((id >= PWMx_ID_MAX) || (intType < PWM_INT_CH0L) || (intType > PWM_INT_REPT)) {
+        return;
+    }
+
+    PWMIntCbfArra[id][PWM_INT_BIT(intType)] = cbFun;
 }
 #endif
 
