@@ -284,6 +284,15 @@ dma_ch_handle_t dma_request_channel(uint32_t req, uint8_t dir,
 void dma_release_channel(dma_ch_handle_t h);
 
 /*
+ * Keep (dma_id, dma_ch) out of the pool for a raw-API user that drives a
+ * fixed channel itself (dma_setConfig + dma_init on a hard-coded index, as
+ * the UVC iso endpoint of ipro7_uvc_cam does). Nothing is configured or
+ * attached. Call it before any dma_request_channel() that could otherwise
+ * pick that channel. NULL if the channel is already owned.
+ */
+dma_ch_handle_t dma_reserve_channel(int dma_id, int dma_ch, const char *owner);
+
+/*
  * Raw channel index from a handle — for passing through dma_reload,
  * dma_channel_start and other low-level APIs during migration.
  */

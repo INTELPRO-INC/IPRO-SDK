@@ -260,7 +260,7 @@ CONFIG_COMPONENTS_NET_PKT_FILTER_ENABLE=y
 CONFIG_DHCP_IN_EMB=y
 
 #
-# TLS upload bench (tracker/ipro6#74)
+# TLS upload bench
 #
 
 # The IPRO6M EVK has no working 32.768 kHz crystal (every run fell back to RC32K after the full

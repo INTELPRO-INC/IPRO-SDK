@@ -37,6 +37,10 @@ extern void smid_zc3_host_enable(int *nslot_out, int *stride_out, int *uslots_ou
 extern void smid_zc3_wire_arm(void);
 #endif
 
+#ifdef CONFIG_IF_WIFI_LPKA
+extern int lpka_user_ext(const uint8_t *pld, size_t len, char *rsp, size_t rsp_sz);
+#endif
+
 void rnms_handle_user_ext(rnms_t *rnm, rnm_msg_t *cmd)
 {
     uint8_t msg_buf[256];
@@ -74,6 +78,14 @@ void rnms_handle_user_ext(rnms_t *rnm, rnm_msg_t *cmd)
         rsp_len = strlen(zc_rsp) + 1;
         goto respond;
     }
+#ifdef CONFIG_IF_WIFI_LPKA
+    static char lpka_rsp[32];
+    if (lpka_user_ext(msg->payload, pld_len, lpka_rsp, sizeof(lpka_rsp))) {
+        rsp_src = lpka_rsp;
+        rsp_len = strlen(lpka_rsp) + 1;
+        goto respond;
+    }
+#endif
 #endif
 
     rnm_warning("Recv user ext (%u bytes)\r\n", (unsigned)pld_len);

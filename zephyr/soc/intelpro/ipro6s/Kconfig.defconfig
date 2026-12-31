@@ -6,7 +6,7 @@ if SOC_SERIES_IPRO6S
 config KERNEL_ENTRY
 	default "__ipro6s_start"
 
-# Nuclei private systimer: XCLK / mtime_toggle_cnt = 1 MHz
+# Private systimer: XCLK / mtime_toggle_cnt = 1 MHz
 # (SOC_TIMER_FREQ in bsp/drivers/ipro6_soc/regs/ipro6.h, hal_mtimer.c).
 config SYS_CLOCK_HW_CYCLES_PER_SEC
 	default 1000000

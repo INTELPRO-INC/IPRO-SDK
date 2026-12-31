@@ -67,7 +67,7 @@ typedef struct {
  * more in-flight TX slots. 32 slots ~60KB pulls TX BDP up to ~25 Mbps to
  * match the USB transport (40 URBs). */
 /* DEBUG F2/F2b experiments 2026-07-23 CLOSED, both NULL: pool 24->32 changes
- * nothing (the earlier "pool-32 regression" was a LAB03 per-MAC-throttle
+ * nothing (the earlier "pool-32 regression" was a per-MAC-throttle
  * confound, retested clean on LAB02: cap24 vs cap32 identical 8.4-9.0M);
  * hwq_credits staging cap (F2b) also null; A-MPDU depth never exceeds 16 at
  * ANY pool/credits/BAW setting because depth = frames producible per 8ms

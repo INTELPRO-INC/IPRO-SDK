@@ -219,6 +219,7 @@ extern void rwnxl_resume_wifi(void);
 extern uint32_t rwnxl_pds_slept_us;
 extern void rtos_wifi_task_freeze(void);
 extern int  rwnxl_me_is_idle(void);
+extern int  rwnxl_resume_ready(void);
 extern void rwnxl_pds_gate_sample(void);
 extern uint32_t rwnxl_ps_sleep_reason(void);
 /* PDS-entry TX gate accounting. Inside the WiFi-PS guard: the No-WiFi config has
@@ -226,6 +227,7 @@ extern uint32_t rwnxl_ps_sleep_reason(void);
 volatile uint32_t s_pds_tx_busy;       /* entries that hit the gate             */
 volatile uint32_t s_pds_tx_forced;     /* deadline expired: powered down anyway */
 static uint32_t   s_pds_tx_wait_us;    /* machw stamp of the first refusal, 0 = none */
+volatile uint32_t s_pds_sta_down;      /* entries refused: resume would not restore */
 volatile uint32_t s_pds_tx_maxheld_us; /* longest wait that CLEARED on its own --
                                         * tells a slow confirm from a dead one  */
 static uint8_t    s_pds_tx_stuck_said; /* one complaint per stuck episode       */
@@ -358,6 +360,36 @@ uint8_t lp_demo_get_dtim_num(void)
 {
     return s_user_dtim_num;
 }
+
+#ifdef CONFIG_WIFI_TWT_REQ
+/* AP TSF now from the blob's last accepted beacon (TSF, RTC) pair; the
+ * MAC TSF is zeroed by every PDS resume, this pair is not. */
+int lp_demo_peer_tsf_now(uint64_t *tsf, uint64_t *anchor_tsf, uint32_t *age_ms)
+{
+    volatile iot2lp_para_t *para = IOT2LP_PARA;
+    uint32_t lo = 0, hi = 0;
+    uint64_t now_us, rtc, bcn;
+
+    if (para->last_beacon_stamp_rtc_valid == 0u) {
+        return -1;
+    }
+    rtc = para->last_beacon_stamp_rtc_us;
+    bcn = para->last_beacon_stamp_beacon_us;
+    HBN_Get_RTC_Timer_Val(&lo, &hi);
+    now_us = ((((uint64_t)hi << 32) | lo) * 15625u) >> 9;
+    if (bcn == 0u || now_us < rtc) {
+        return -1;
+    }
+    *tsf = bcn + (now_us - rtc);
+    if (anchor_tsf) {
+        *anchor_tsf = bcn;
+    }
+    if (age_ms) {
+        *age_ms = (uint32_t)((now_us - rtc) / 1000u);
+    }
+    return 0;
+}
+#endif
 
 int lpfw_populate_from_sta(void)
 {
@@ -850,7 +882,8 @@ void lp_demo_sleep(uint32_t sleep_ms, uint32_t cnt)
  * Returns the HAL_LP_WAKEUP_* reason, or -1 if the sleep was aborted (ME
  * transaction in flight — the WiFi task cannot advance it while the
  * scheduler is suspended, so waiting here would be futile; the caller just
- * returns and the next idle pass retries).
+ * returns and the next idle pass retries). -4: PS active but the STA is not
+ * connected (no PDS until it is).
  */
 int lp_demo_sleep_from_idle(uint32_t dtim_ms, uint32_t cycles, bool ps_active,
                             uint32_t *slept_ms)
@@ -871,6 +904,12 @@ int lp_demo_sleep_from_idle(uint32_t dtim_ms, uint32_t cycles, bool ps_active,
          * transaction cannot run until the scheduler resumes. */
         if (!rwnxl_me_is_idle()) {
             return -1;
+        }
+        /* The resume restores the MAC only for a connected STA, so no
+         * PDS otherwise: it would wipe the pending MAC timers. */
+        if (!rwnxl_resume_ready()) {
+            s_pds_sta_down++;
+            return -4;
         }
         /* Record how often this power-down would have been refused by macsw's
          * own doze conditions (PS state, TX path drained, no imminent MAC
@@ -1405,7 +1444,22 @@ void lp_demo_app_init(void)
      * 2026-08-10. HBN_GLB is PDS-retained, so once per cold boot covers the
      * whole session -- and `lp raw`/`lp sleep` floors see it too. */
 #ifdef CONFIG_LP_LDO11_EXT_DCDC
+#ifdef CONFIG_LP_EXT_DCDC_EN_GPIO
+    {
+        /* State left by the previous run: after a WDT / soft reset the pad is
+         * back to its reset value (DCDC off) while HBN_GLB may still hold LDO11
+         * SOC at 1.00 V -- the print shows what the core booted on. */
+        uint8_t pin = 0, lvl = 0, keep = 0, soc = 0, rt = 0;
+        pm_ext_dcdc_get_state(&pin, &lvl, &keep, &soc, &rt);
+        pm_ldo11_use_ext_dcdc();
+        printf("[LP] ext dcdc: enable on GPIO%u, PDS policy %s; booted with LDO11 SOC "
+               "%u mV, DCDC %s ('lp dcdcen' for state)\r\n",
+               (unsigned)pin, keep ? "keep" : "off", 600u + 50u * (unsigned)soc,
+               lvl ? "on" : "off");
+    }
+#else
     pm_ldo11_use_ext_dcdc();
+#endif
 #else
     pm_ldo11_rt_set(CONFIG_LP_LDO11_RT_SEL);
 #endif
@@ -1428,6 +1482,9 @@ void lp_demo_app_init(void)
 
 void lp_demo_idle(void)
 {
+#ifdef CONFIG_LP_AON_WDT_AWAKE
+    lp_aon_wdt_kick();
+#endif
     if (s_auto_enabled) {
         /* Sleep 1 second per idle cycle — RTC wakeup (0 => default DTIM cycles) */
         lp_demo_sleep(1000, 0);

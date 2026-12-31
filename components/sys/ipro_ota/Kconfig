@@ -11,6 +11,17 @@ config IPRO_OTA
       A per-app build does not apply select/default: set this in the
       application's .config.
 
+config IPRO_OTA_SHA_LINK
+    bool "Hash packages in the SEC engine's LINK mode"
+    default n
+    help
+      The package SHA-256 is computed on the SEC engine in DIRECT mode by
+      default, which keeps the running hash inside the engine: nothing else
+      may use it until the package is checked. Say y when anything else
+      hashes while a package streams in or is checked (mbedTLS SHA, a login
+      check on every uploaded part): LINK mode keeps the state in memory.
+      Also applies to apps that build apps/platform/common/ota/ota_common.c.
+
 config IPRO_OTA_SIGNATURE
     bool "Signed OTA packages (ECDSA P-256)"
     depends on IPRO_OTA

@@ -89,6 +89,27 @@ extern void usbd_event_register_callback(usbd_event_callback_t callback);
                                AUDIO_AS_DESCRIPTOR_INIT_LEN(1) +         \
                                AUDIO_AS_DESCRIPTOR_INIT_LEN(1))
 
+/* Stereo duplex: each feature unit carries master + left + right controls, so
+ * the host sees the same channel count on the unit as on its terminal. */
+#define UAC_DUPLEX_ST_AC_SIZ (AUDIO_SIZEOF_AC_HEADER_DESC(2) +           \
+                              AUDIO_SIZEOF_AC_INPUT_TERMINAL_DESC +      \
+                              AUDIO_SIZEOF_AC_FEATURE_UNIT_DESC(2, 1) +  \
+                              AUDIO_SIZEOF_AC_OUTPUT_TERMINAL_DESC +     \
+                              AUDIO_SIZEOF_AC_INPUT_TERMINAL_DESC +      \
+                              AUDIO_SIZEOF_AC_FEATURE_UNIT_DESC(2, 1) +  \
+                              AUDIO_SIZEOF_AC_OUTPUT_TERMINAL_DESC)
+
+#define UAC_DUPLEX_ST_CONFIG_SIZ (9 +                                       \
+                                  AUDIO_AC_DESCRIPTOR_INIT_LEN(2) +         \
+                                  AUDIO_SIZEOF_AC_INPUT_TERMINAL_DESC +     \
+                                  AUDIO_SIZEOF_AC_FEATURE_UNIT_DESC(2, 1) + \
+                                  AUDIO_SIZEOF_AC_OUTPUT_TERMINAL_DESC +    \
+                                  AUDIO_SIZEOF_AC_INPUT_TERMINAL_DESC +     \
+                                  AUDIO_SIZEOF_AC_FEATURE_UNIT_DESC(2, 1) + \
+                                  AUDIO_SIZEOF_AC_OUTPUT_TERMINAL_DESC +    \
+                                  AUDIO_AS_DESCRIPTOR_INIT_LEN(1) +         \
+                                  AUDIO_AS_DESCRIPTOR_INIT_LEN(1))
+
 /* Legacy default when CONFIG_DMA_CHANNEL_ALLOCATOR is off. With the
  * allocator enabled, the channel is obtained at start-time via
  * dma_request_channel(DMA_REQUEST_USB_EP1, ...). */
@@ -115,6 +136,7 @@ struct audio_output {
     uint8_t            dma_ch;
 #ifdef CONFIG_DMA_CHANNEL_ALLOCATOR
     dma_ch_handle_t    dma_handle;
+    dma_ch_handle_t    rx_dma_handle;   /* OUT endpoint, packets above USB_EP_FIFO_BYTES */
 #endif
 
     /* DMA ring buffer (PSRAM, cacheable) */
@@ -148,7 +170,31 @@ struct audio_output {
 static audio_output_t *s_uac_out;
 
 /* Filled by the driver's PIO read in the USB interrupt (no DMA, so no cache work). */
-static uint8_t s_rx_buf[UAC_RX_MAX_BYTES] __attribute__((aligned(4)));
+static uint8_t s_rx_buf[UAC_RX_MAX_BYTES] __attribute__((aligned(64)));
+
+/* The controller's endpoint FIFOs hold 64 bytes. A PIO read at EP_DONE finds
+ * only the last 64 bytes of a longer packet, so a host -> device stream with
+ * bigger packets (48 kHz stereo = 192 B) is drained by DMA while it arrives.
+ * s_rx_buf is cache-line aligned and sized for that: the driver invalidates
+ * it before the hook reads it. */
+#define USB_EP_FIFO_BYTES   64
+
+static dma_device_t s_usb_rx_dma = {
+    .id = DMA0_ID,
+    .ch = 0,                                   /* patched at start() */
+    .transfer_mode = DMA_LLI_ONCE_MODE,
+    .direction = DMA_PERIPH_TO_MEMORY,
+    .src_req = DMA_REQUEST_USB_EP0 + (AUDIO_OUT_EP & 0x0f),
+    .dst_req = DMA_REQUEST_NONE,
+    .src_addr_inc = DMA_ADDR_INCREMENT_DISABLE,
+    .dst_addr_inc = DMA_ADDR_INCREMENT_ENABLE,
+    .src_burst_size = DMA_BURST_INCR1,
+    .dst_burst_size = DMA_BURST_INCR1,
+    .src_width = DMA_TRANSFER_WIDTH_8BIT,
+    .dst_width = DMA_TRANSFER_WIDTH_8BIT,
+    .lli_cfg = NULL,
+    .callback = NULL,
+};
 
 /* ---------------------------------------------------------------------------
  * Ring buffer helpers
@@ -372,8 +418,47 @@ static void build_usb_descriptor(audio_output_t *out)
         0x00
     };
 
-    const uint8_t *src = out->cfg.uac_rx_hook ? duplex : desc;
-    out->usb_desc_len = out->cfg.uac_rx_hook ? sizeof(duplex) : sizeof(desc);
+    /* The same pair at two channels (music to the board's DAC at 48 kHz). */
+    const uint8_t duplex_st[] = {
+        USB_DEVICE_DESCRIPTOR_INIT(USB_2_0, 0xef, 0x02, 0x01,
+                                   USBD_VID, USBD_PID, 0x0001, 0x01),
+        USB_CONFIG_DESCRIPTOR_INIT(UAC_DUPLEX_ST_CONFIG_SIZ, 0x03, 0x01,
+                                   USB_CONFIG_BUS_POWERED, 100),
+        AUDIO_AC_DESCRIPTOR_INIT(0x00, 0x03, UAC_DUPLEX_ST_AC_SIZ, 0x00, 0x01, 0x02),
+        AUDIO_AC_INPUT_TERMINAL_DESCRIPTOR_INIT(0x01, AUDIO_INTERM_MIC, 2, 0x0003),
+        AUDIO_AC_FEATURE_UNIT_DESCRIPTOR_INIT(AUDIO_IN_FU_ID, 0x01, 0x01,
+                                              0x03, 0x00, 0x00),
+        AUDIO_AC_OUTPUT_TERMINAL_DESCRIPTOR_INIT(0x03, AUDIO_TERMINAL_STREAMING,
+                                                 AUDIO_IN_FU_ID),
+        AUDIO_AC_INPUT_TERMINAL_DESCRIPTOR_INIT(0x04, AUDIO_TERMINAL_STREAMING, 2, 0x0003),
+        AUDIO_AC_FEATURE_UNIT_DESCRIPTOR_INIT(AUDIO_OUT_FU_ID, 0x04, 0x01,
+                                              0x03, 0x00, 0x00),
+        AUDIO_AC_OUTPUT_TERMINAL_DESCRIPTOR_INIT(0x06, AUDIO_OUTTERM_SPEAKER,
+                                                 AUDIO_OUT_FU_ID),
+        AUDIO_AS_DESCRIPTOR_INIT(0x01, 0x03, 2, 2, 16,
+                                 AUDIO_IN_EP, 0x05, pkt,
+                                 0x01, AUDIO_SAMPLE_FREQ_3B(rate)),
+        AUDIO_AS_DESCRIPTOR_INIT(0x02, 0x04, 2, 2, 16,
+                                 AUDIO_OUT_EP, 0x09, pkt,
+                                 0x01, AUDIO_SAMPLE_FREQ_3B(rate)),
+        USB_LANGID_INIT(1033),
+        0x14, USB_DESCRIPTOR_TYPE_STRING,
+        'I', 0, 'N', 0, 'T', 0, 'E', 0, 'L', 0, 'P', 0, 'R', 0, 'O', 0, '7', 0,
+        0x1C, USB_DESCRIPTOR_TYPE_STRING,
+        'I', 0, 'P', 0, 'R', 0, 'O', 0, '7', 0, ' ', 0,
+        'U', 0, 'A', 0, 'C', 0, ' ', 0, 'O', 0, 'u', 0, 't', 0,
+        0x16, USB_DESCRIPTOR_TYPE_STRING,
+        '2', 0, '0', 0, '2', 0, '6', 0, '0', 0, '3', 0,
+        '2', 0, '6', 0, '0', 0, '1', 0,
+        0x00
+    };
+
+    const uint8_t *src = desc;
+    out->usb_desc_len = sizeof(desc);
+    if (out->cfg.uac_rx_hook) {
+        src = (nch == 2) ? duplex_st : duplex;
+        out->usb_desc_len = (nch == 2) ? sizeof(duplex_st) : sizeof(duplex);
+    }
     if (out->usb_desc_len > sizeof(out->usb_desc)) {
         printf("uac_out: descriptor %lu B > %u B buffer\n",
                (unsigned long)out->usb_desc_len, (unsigned)sizeof(out->usb_desc));
@@ -510,6 +595,26 @@ int audio_output_uac_start(audio_output_t *out)
     usbd_event_register_callback(uac_event_handler);
     usbd_initialize();
 
+    if (out->cfg.uac_rx_hook && out->packet_size > USB_EP_FIFO_BYTES) {
+#ifdef CONFIG_DMA_CHANNEL_ALLOCATOR
+        out->rx_dma_handle = dma_request_channel(s_usb_rx_dma.src_req,
+                                                 DMA_PERIPH_TO_MEMORY, "audio_uac_rx");
+        if (out->rx_dma_handle) {
+            s_usb_rx_dma.ch = (uint8_t)dma_handle_to_ch(out->rx_dma_handle);
+            dma_setConfig(&s_usb_rx_dma);
+            dma_init(DMA0_ID, s_usb_rx_dma.ch);
+            usbd_ep_setup_dma_rx(AUDIO_OUT_EP, s_usb_rx_dma.ch);
+            usbd_ep_dma_rx_set_raw(AUDIO_OUT_EP);   /* PCM, not NCM framing */
+        } else {
+            printf("uac_out: no DMA channel for the speaker stream; "
+                   "packets above %u B will be cut\n", USB_EP_FIFO_BYTES);
+        }
+#else
+        printf("uac_out: speaker packets above %u B need CONFIG_DMA_CHANNEL_ALLOCATOR\n",
+               USB_EP_FIFO_BYTES);
+#endif
+    }
+
     out->started = 1;
     printf("uac_out: USB init (%lu Hz %dch, ch=%d), waiting for host\n",
            (unsigned long)out->cfg.sample_rate, out->cfg.channels,
@@ -532,6 +637,11 @@ int audio_output_uac_stop(audio_output_t *out)
     if (out->dma_handle) {
         dma_release_channel(out->dma_handle);
         out->dma_handle = NULL;
+    }
+    if (out->rx_dma_handle) {
+        usbd_ep_disable_dma_rx(AUDIO_OUT_EP);
+        dma_release_channel(out->rx_dma_handle);
+        out->rx_dma_handle = NULL;
     }
 #endif
     return 0;

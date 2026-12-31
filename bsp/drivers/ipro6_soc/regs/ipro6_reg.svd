@@ -40191,7 +40191,7 @@
           <fields>
             <field>
               <name>sts_mcu1_trace_cmt_ena</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[22:22]</bitRange>
               <access>read-only</access>
             </field>
@@ -40274,7 +40274,7 @@
           <fields>
             <field>
               <name>sts_mcu0_trace_cause</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40291,7 +40291,7 @@
           <fields>
             <field>
               <name>sts_mcu0_trace_tval</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40308,7 +40308,7 @@
           <fields>
             <field>
               <name>sts_mcu0_trace_iaddr</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40325,7 +40325,7 @@
           <fields>
             <field>
               <name>sts_mcu0_trace_instr</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40342,7 +40342,7 @@
           <fields>
             <field>
               <name>sts_mcu1_trace_cause</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40359,7 +40359,7 @@
           <fields>
             <field>
               <name>sts_mcu1_trace_tval</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40376,7 +40376,7 @@
           <fields>
             <field>
               <name>sts_mcu1_trace_iaddr</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>
@@ -40393,7 +40393,7 @@
           <fields>
             <field>
               <name>sts_mcu1_trace_instr</name>
-              <description>Refer to N900 databook</description>
+              <description>Refer to main CPU databook</description>
               <bitRange>[31:0]</bitRange>
               <access>read-only</access>
             </field>

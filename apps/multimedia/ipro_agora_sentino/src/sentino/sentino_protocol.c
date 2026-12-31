@@ -20,7 +20,7 @@
  * @file sentino_protocol.c
  * @brief Sentino rlink v2 JSON envelope builder/parser
  *
- * Message formats per mqtt_ai.md spec:
+ * Message formats per the rlink v2 device MQTT protocol spec:
  *
  * Report (device -> cloud):
  *   Topic: rlink/v2/${pid}/${uuid}/report

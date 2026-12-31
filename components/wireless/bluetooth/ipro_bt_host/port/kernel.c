@@ -685,11 +685,92 @@ static void delayable_timeout(TimerHandle_t timer)
 				     &dwork->work);
 }
 
+/* A delayable work's timer belongs to the work's address, not to the object.
+ * The Host clears and re-initializes pooled objects (connections, SMP and ATT
+ * contexts) on every reuse, which dropped the previous timer: 64 bytes of
+ * heap per connection, pairing or indication, never freed. The pools are
+ * static, so their addresses, and the timers kept here, are bounded; size the
+ * table for the profiles in use (LE Audio has several works per instance). */
+#ifdef CONFIG_IPRO_BT_DELAYABLE_TIMERS
+#define DELAYABLE_TIMERS CONFIG_IPRO_BT_DELAYABLE_TIMERS
+#else
+#define DELAYABLE_TIMERS 32
+#endif
+static struct {
+	const struct k_work_delayable *owner;
+	TimerHandle_t timer;
+} s_delayable_timers[DELAYABLE_TIMERS];
+static bool s_delayable_timers_full;
+
+static TimerHandle_t delayable_timer_find(const struct k_work_delayable *dwork)
+{
+	TimerHandle_t timer = NULL;
+
+	taskENTER_CRITICAL();
+	for (size_t i = 0; i < DELAYABLE_TIMERS && timer == NULL; i++) {
+		if (s_delayable_timers[i].owner == dwork) {
+			timer = s_delayable_timers[i].timer;
+		}
+	}
+	taskEXIT_CRITICAL();
+	return timer;
+}
+
+/* Returns the timer this address keeps: the new one, or one another context
+ * registered first (the new one is then deleted). */
+static TimerHandle_t delayable_timer_keep(const struct k_work_delayable *dwork,
+					  TimerHandle_t timer)
+{
+	TimerHandle_t kept = NULL;
+	size_t slot = DELAYABLE_TIMERS;
+	bool warn = false;
+
+	taskENTER_CRITICAL();
+	for (size_t i = 0; i < DELAYABLE_TIMERS && kept == NULL; i++) {
+		if (s_delayable_timers[i].owner == dwork) {
+			kept = s_delayable_timers[i].timer;
+		} else if (s_delayable_timers[i].owner == NULL && slot == DELAYABLE_TIMERS) {
+			slot = i;
+		}
+	}
+	if (kept == NULL && slot < DELAYABLE_TIMERS) {
+		s_delayable_timers[slot].owner = dwork;
+		s_delayable_timers[slot].timer = timer;
+		kept = timer;
+	} else if (kept == NULL) {
+		/* Table full: the timer stays unregistered, as before. */
+		kept = timer;
+		warn = !s_delayable_timers_full;
+		s_delayable_timers_full = true;
+	}
+	taskEXIT_CRITICAL();
+	if (kept != timer) {
+		(void)xTimerDelete(timer, 0);
+	}
+	if (warn) {
+		IPRO_LOGW(IPRO_LOG_TAG, "delayable timer table full (%u): further timers leak on reuse",
+			  (unsigned)DELAYABLE_TIMERS);
+	}
+	return kept;
+}
+
 void k_work_init_delayable(struct k_work_delayable *dwork,
 			   k_work_handler_t handler)
 {
+	TimerHandle_t timer = delayable_timer_find(dwork);
+
+	/* A re-initialized object must not get the previous one's timeout: wait
+	 * for room in the timer queue, except in the timer task itself. */
+	if (timer != NULL) {
+		const TickType_t wait = xTaskGetCurrentTaskHandle() == xTimerGetTimerDaemonTaskHandle() ?
+					0 : portMAX_DELAY;
+
+		if (xTimerStop(timer, wait) != pdPASS) {
+			IPRO_LOGW(IPRO_LOG_TAG, "delayable %p: stale timer not stopped", (void *)dwork);
+		}
+	}
 	k_work_init(&dwork->work, handler);
-	dwork->timer = NULL;
+	dwork->timer = timer;
 	dwork->queue = &k_sys_work_q;
 }
 
@@ -710,11 +791,16 @@ static int delayable_start(struct k_work_delayable *dwork, k_timeout_t delay,
 		ticks = 1;
 	}
 	if (dwork->timer == NULL) {
-		dwork->timer = xTimerCreate("bt_delay", ticks, pdFALSE, dwork,
-					  delayable_timeout);
-		if (dwork->timer == NULL) {
+		/* Statically initialized works, or a memset before init. */
+		dwork->timer = delayable_timer_find(dwork);
+	}
+	if (dwork->timer == NULL) {
+		TimerHandle_t timer = xTimerCreate("bt_delay", ticks, pdFALSE, dwork,
+						   delayable_timeout);
+		if (timer == NULL) {
 			return -ENOMEM;
 		}
+		dwork->timer = delayable_timer_keep(dwork, timer);
 	}
 	if (xTimerChangePeriod((TimerHandle_t)dwork->timer, ticks,
 			       portMAX_DELAY) != pdPASS) {

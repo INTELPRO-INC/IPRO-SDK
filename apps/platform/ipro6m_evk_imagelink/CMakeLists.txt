@@ -1,4 +1,4 @@
-# IPRO6M EVK image link: camera -> JPEG -> UDP over Wi-Fi -> band decode -> LCD (tracker/ipro6#76).
+# IPRO6M EVK image link: camera -> JPEG -> UDP over Wi-Fi -> band decode -> LCD.
 set(CONFIG_USE_GENERATED_LINKER_SCRIPT ON)
 
 __component_add_include_dirs(.)

@@ -22,10 +22,13 @@
 /* Owner-requested factory reset: journal now, erase on the next boot.
  * Erased: OpenThread settings ("ot-", including the activation journal), the
  * Wi-Fi profile, the LAN TLS identity/token and BLE Host settings ("bt/",
- * bonds). Kept: the RCP link selection (br-rcp-v1) and any Matter "m/" keys. */
+ * bonds). Kept: the RCP link selection (br-rcp-v1), the bond epoch
+ * (br-epoch-v1, moved on by the request) and any Matter "m/" keys. */
 #define BR_FACTORY_RESET_KEY "br-reset-v1"
 
-/* Task-only. Checked write plus read-back of the journal. 0 means committed:
+/* Task-only. With BLE management the bond epoch is bumped first and records
+ * no bond; if that write fails the boot after the erase bumps it instead.
+ * Then a checked write plus read-back of the journal. 0 means committed:
  * br_factory_reset_pending() is then true until reboot, and the caller must
  * reboot even if its reply is lost. Nonzero leaves no request pending. */
 int br_factory_reset_request(void);

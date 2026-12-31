@@ -214,9 +214,28 @@ static unsigned long SystemExceptionHandlers_S[MAX_SYSTEM_EXCEPTION_NUM];
  * \param [in]  mcause    code indicating the reason that caused the trap in machine mode
  * \param [in]  sp        stack pointer
  */
+/**
+ * \brief      App hook: record a CPU exception before the dump
+ * \details
+ * Runs first in the exception handler, so an app can keep the trap registers
+ * (in HBN RAM, say) for the next boot even when the dump below faults again or
+ * a watchdog resets the chip before it finishes. Default: nothing.
+ */
+__attribute__((weak)) void exception_record_hook(unsigned long mcause, unsigned long mepc,
+                                                 unsigned long mtval, unsigned long ra)
+{
+    (void)mcause;
+    (void)mepc;
+    (void)mtval;
+    (void)ra;
+}
+
 static void system_default_exception_handler(unsigned long mcause, unsigned long sp)
 {
     EXC_Frame_Type *exc_frame = (EXC_Frame_Type *)sp;
+
+    exception_record_hook(mcause, __RV_CSR_READ(CSR_MEPC), __RV_CSR_READ(CSR_MTVAL),
+                          exc_frame->ra);
 
     /* LP wakeup diagnostic — read HBN trace registers before anything else */
     {

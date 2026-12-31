@@ -1,6 +1,6 @@
 # ipro6m_evk_imagelink — camera to LCD over Wi-Fi between two IPRO6M EVKs
 
-tracker/ipro6#76. One IPRO6M EVK films with its OV5640 and sends JPEG frames over Wi-Fi. A second
+One IPRO6M EVK films with its OV5640 and sends JPEG frames over Wi-Fi. A second
 EVK decodes them band by band straight to its ILI9341 LCD, so no buffer ever holds a whole decoded
 picture. Both boards run the same firmware; you choose the role on the BOOT key or in the shell.
 

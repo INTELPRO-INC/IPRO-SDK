@@ -369,12 +369,13 @@ static void tdep(const char *arg)
     const unsigned long size = strtoul(arg, &end, 10);
     const unsigned long want = end ? strtoul(end, NULL, 16) : 0;
     const ipro_ai_slot_t *slot = spk_model_slot();
-    const uint32_t room = ipro_ai_store_room(slot);
+    const uint32_t room = slot ? ipro_ai_store_room(slot) : 0u;
     char a[16], b[16];
 
     if (!room) {
+        /* no slot: the model is linked into the firmware and changes with it only */
         drain(size);
-        reply("TDEP ERR %s%s\n", "no_mfg", "");
+        reply("TDEP ERR %s%s\n", slot ? "no_mfg" : "builtin", "");
         return;
     }
     if (size < 128u || size > room) {
@@ -554,6 +555,10 @@ static void evt(const char *arg)
 static void del(void)
 {
     const char *why = NULL;
+    if (!spk_model_slot()) {        /* linked into the firmware: nothing to empty, no restart */
+        reply("DEL ERR %s%s\n", "builtin", "");
+        return;
+    }
     voice_stop();
     const int rc = ipro_ai_store_remove(spk_model_slot(), &why);
     reply(rc == 0 ? "DEL OK%s%s\n" : "DEL ERR %s%s\n", rc == 0 ? "" : why, "");
@@ -571,9 +576,10 @@ static void query(const char *cmd, const char *arg)
     if (!strcmp(cmd, "VER")) {
         n = ipro_ai_devinfo_ver(line, sizeof(line) - 2u, "VER", "voice", FW_NAME);
     } else if (!strcmp(cmd, "CAPS")) {
+        const ipro_ai_slot_t *slot = spk_model_slot();     /* NULL: no deploy, no del */
         n = ipro_ai_devinfo_caps(line, sizeof(line) - 2u, "CAPS", "voice",
-                                 ipro_ai_store_room(spk_model_slot()), spk_model_slot()->banks,
-                                 reef_teach_modes(), "run,bench,model,del,feat,evt");
+                                 slot ? ipro_ai_store_room(slot) : 0u, slot ? slot->banks : 0u,
+                                 reef_teach_modes(), slot ? "run,bench,model,del,feat,evt" : "run,bench,model,feat,evt");
     } else if (!strcmp(cmd, "MODEL")) {
         n = spk_model_describe(line, sizeof(line) - 2u);
     } else {

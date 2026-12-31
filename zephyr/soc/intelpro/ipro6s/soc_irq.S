@@ -2,7 +2,7 @@
  * Copyright (c) 2026 INTELPRO
  * SPDX-License-Identifier: Apache-2.0
  *
- * SoC context save/restore hooks for the Nuclei ECLIC (same fix as the
+ * SoC context save/restore hooks for the ECLIC (same fix as the
  * upstream gd32vf103 port): when executing MRET the ECLIC only restores the
  * interrupt level from mcause.MPIL if mcause.INTERRUPT is set, so force it
  * on the frame that is about to be restored.

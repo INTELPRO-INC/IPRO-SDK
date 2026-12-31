@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  Nuclei ECLIC of the INTELPRO IPRO7. The controller has no "reg": its base
+  ECLIC of the INTELPRO IPRO7. The controller has no "reg": its base
   address (IREGION + 0x20000) is read from the MIRGB_INFO CSR at boot by the
   SoC code, which is also how the vendor SDK and boot ROM find it.
 

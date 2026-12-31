@@ -20,8 +20,9 @@
  * @file spk_model.h
  * @brief Model B voiceprint: 2.575 s of 16 kHz PCM -> L2-normalised embedding.
  *
- * The model is one SPKB blob in the mfg partition (behind the 4 KB partition
- * header): an NPU trunk (.inm) that turns 256 log-mel frames into a 16 x 5 x C
+ * The model is one SPKB blob, linked into the firmware (REEF_VOICE_BUILTIN,
+ * voice/spk_blob.S: the combined Teach firmware) or kept in the mfg partition
+ * through the model store: an NPU trunk (.inm) that turns 256 log-mel frames into a 16 x 5 x C
  * feature map, and a CPU head - mean and standard deviation over time, one
  * linear layer - that turns the map into a voiceprint. spk_model.c's
  * spkb_hdr_t is the layout: a 128-byte header, the .inm, the head in float16,
@@ -36,9 +37,9 @@
 
 #include <stdint.h>
 
-/* Where the voiceprint model (SPKB) lives in the mfg partition. On its own the app takes
- * everything after the 4 KB partition header; the combined Teach firmware
- * (apps/ai/ipro_reef_teach) gives each Teach its own slot. */
+/* Where the voiceprint model (SPKB) lives in the mfg partition when it is not linked in
+ * (no REEF_VOICE_BUILTIN): everything after the 4 KB partition header, or the slot the
+ * build gives. */
 #ifndef VOICE_MFG_OFFSET
 #define VOICE_MFG_OFFSET 0x1000u
 #endif
@@ -62,10 +63,11 @@ typedef struct {
     uint32_t last_us;      /**< duration of the last spk_model_embed() */
 } spk_model_info_t;
 
-/** Load and check the blob from mfg, set up the NPU. 0, or -1 (logged). */
+/** Load and check the blob (linked in, or from mfg), set up the NPU. 0, or -1 (logged). */
 int spk_model_init(void);
 
-/** The model's flash slot, for deploys (ipro_ai_store.h): one bank, the model is too big for two. */
+/** The model's flash slot, for deploys (ipro_ai_store.h): one bank, the model is too big for two.
+ *  NULL when the model is linked into the firmware: it changes with the firmware only. */
 const ipro_ai_slot_t *spk_model_slot(void);
 
 /** 1 when bytes is an SPKB this firmware can run: header, sizes, dimension and CRC. */

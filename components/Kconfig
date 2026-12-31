@@ -52,6 +52,7 @@ osource "components/imu/Kconfig"
 # Board libraries (drivers for the peripherals soldered to a specific board)
 osource "components/board/ipro7ai_evk/Kconfig"
 osource "components/board/ipro6m_evk/Kconfig"
+osource "components/board/ipro7ai_reef/Kconfig"
 
 # On-device tool-calling model (tools/ipro_llm)
 osource "components/ipro_llm/Kconfig"
@@ -73,6 +74,8 @@ osource "components/isp_firmware/Kconfig"
 # JSON Utilities (always available, no config needed)
 
 # HTTP Client (connection pool, TLS, multipart)
+
+# Cloud base (AWS / Alibaba / Tuya / CoolKit adapters build on it)
 
 # AI Client (agent, providers)
 

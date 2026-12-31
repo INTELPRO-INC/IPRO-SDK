@@ -68,6 +68,12 @@ ipro_pm_mode_t ipro_pm_allowed_mode(void)
     return s_allowed;
 }
 
+/* (no timed hold in these runs: the port's behaviour is what the golden copy's was) */
+TickType_t pm_core_hold_ticks_left(void)
+{
+    return 0;
+}
+
 void pm_core_account(ipro_pm_mode_t mode, uint64_t us)
 {
     printf("  account mode=%d us=%llu\n", (int)mode, (unsigned long long)us);

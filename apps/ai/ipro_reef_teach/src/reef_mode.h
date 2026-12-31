@@ -24,14 +24,16 @@
  *
  *   0x000000  4 KB   partition header (the flash tool's)
  *   0x001000  4 KB   mode sector: "RTMD", mode, ~mode
- *   0x002000  448 KB voice   slot  (model_b.spkb)          VOICE_MFG_*
- *   0x072000  512 KB image   slot  (.inm + TCH1 labels)    TEACH_MFG_*
- *   0x0F2000  256 KB sensor  slot  (.inm + SNS1 block)     SENSOR_MFG_*
- *   0x132000  140 KB free (the partition is 0x155000)
+ *   0x002000  512 KB image   slot  (.inm + TCH1 labels)    TEACH_MFG_*
+ *   0x082000  256 KB sensor  slot  (.inm + SNS1 block)     SENSOR_MFG_*
+ *   0x0C2000  204 KB free (the partition is 0xF5000)
+ *
+ * The voiceprint model (model_b.spkb, 437 KB) has no slot: since 2026-12-01 it
+ * is linked into the firmware (REEF_VOICE_BUILTIN, voice/spk_blob.S), and the
+ * firmware partition is 1024 KB for it.
  *
  * Each slot's last 4 KB is the model store's record (components/ai/store),
- * so a slot takes a model of its size less 4 KB (voice 444 KB: the b3 model
- * is 437 KB).
+ * so a slot takes a model of its size less 4 KB.
  *
  * The slot offsets and sizes are passed to the three Teach apps' sources by
  * CMakeLists.txt; on their own they keep using mfg + 0x1000 to the end.

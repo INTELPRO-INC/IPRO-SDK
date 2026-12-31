@@ -17,7 +17,7 @@
  */
 
 /*
- * IPRO6M EVK image link (tracker/ipro6#76): one EVK films and sends JPEG frames over Wi-Fi, another
+ * IPRO6M EVK image link: one EVK films and sends JPEG frames over Wi-Fi, another
  * shows them, decoding band by band straight to the LCD.
  *
  * main() brings the platform up (heap, UART, TRNG, lwIP) and the main loop starts the event loop,

@@ -61,6 +61,13 @@ void uboot_trigger_note_baud(uint32_t baud);
 void uboot_trigger_note_dtr(bool dtr);
 
 /**
+ * The latest CDC DTR state: true while a host has the port open (most
+ * terminals and serial libraries raise DTR on open). Lets a firmware hold
+ * output that must not be lost until somebody is listening.
+ */
+bool uboot_trigger_dtr(void);
+
+/**
  * Unconditionally arm the boot2 USB rescue magic and soft-reset the
  * MCU. Does not return. Safe to call from any context (writes a single
  * 32-bit HBN register before invoking hal_reboot()).

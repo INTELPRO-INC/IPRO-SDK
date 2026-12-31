@@ -7,6 +7,15 @@ config COMPONENTS_NEW_LIBC_ENABLE
       newlib is a C library implementation intended for use on embedded systems.
       It provides standard libc features such as `printf()`, `malloc()`, `string.h`, etc.
 
+config NEWLIBC_CONSOLE_TAP
+    bool "Copy every console byte to the app (newlibc_console_tap)"
+    default n
+    help
+        printf / puts / putchar also hand their bytes to
+        newlibc_console_tap(const char *s, uint32_t len), which the app must
+        provide (short, any task or ISR). Used by the fall gateway's
+        engineering build for its web console.
+
 config NEWLIBC_CONSOLE_GUARD
     bool "Serialize console lines between tasks"
     default n

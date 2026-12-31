@@ -121,11 +121,24 @@ config LP_FORCE_RC32K
       crystal rate against MTIMER; a present, healthy crystal becomes the
       32 kHz sleep clock (RC32K powered down, and the AON hardware pull
       HBN_IRQ_MODE.reg_en_hw_pu_pd cleared so the PDS timed wake works on
-      it), a board without the crystal fails the probe (~1.1 s once per
-      boot) and falls back to RC32K with a MTIMER coarse cal. Set y on a
+      it), a board without the crystal fails the probe and falls back to
+      RC32K with a MTIMER coarse cal. The probe waits up to
+      BOARD_XTAL32K_SETTLE_MS (bsp/board/ipro6/board.c, 3000 ms since a slow
+      crystal needed 1.1-1.3 s), so a crystal-less board loses the full 3 s
+      on every cold boot (measured on the IPRO6M EVK). Set y on a
       crystal-less product to skip the probe and take RC32K directly.
       `lp clk32k xtal|rc|auto` overrides either at runtime (soft-reset
       persistent).
+
+config LP_TICKLESS_PARK_STOP
+    bool "lp_tickless_park: a stop during the ACK settle ends the park"
+    depends on WIFI_LP_APP_SUPPORT
+    default n
+    help
+      In lp_tickless_park(), the settle after a PS pause waits on the
+      task notification instead of a fixed delay. A stop during the
+      settle ends the park at once, without re-entering PS. With n the
+      settle is a fixed TICKLESS_ACK_SETTLE_MS delay.
 
 config LP_LDO11_EXT_DCDC
     bool "Core 1.1 V comes from an external DCDC on the LDO11 output"
@@ -138,6 +151,50 @@ config LP_LDO11_EXT_DCDC
       internal LDO drops out of regulation; replaces LP_LDO11_RT_SEL.
       Never enable on a board without the external DCDC: the core would
       run at 1.00 V.
+
+config LP_EXT_DCDC_EN_GPIO
+    bool "A GPIO switches the external core DCDC on and off"
+    depends on LP_LDO11_EXT_DCDC
+    default n
+    help
+      For a board whose external DCDC enable (RUN/EN, with a pull-down) is
+      wired to a GPIO instead of CHIP_EN. CHIP_EN stays high in hibernate,
+      so a DCDC that follows it keeps powering the core domain the chip has
+      switched off, and the hibernate current never drops. With this option
+      the firmware drives the GPIO:
+        - boot / full wake: LDO11 to 1.10 V, GPIO high, wait for the DCDC,
+          then LDO11 down to 1.00 V (the DCDC carries the core);
+        - hibernate: LDO11 back to 1.10 V first, then GPIO low (DCDC off);
+        - PDS: see LP_EXT_DCDC_PDS_KEEP.
+      Only enable when the GPIO is really wired to the enable pin (IPRO6S
+      EVK R9: JP_D11_EN shunt removed, J_GPIO pin 7 = GPIO22 to the
+      JP_D11_EN centre pin): without it the core would run at 1.00 V.
+
+config LP_EXT_DCDC_EN_PIN
+    int "GPIO number of the external DCDC enable"
+    depends on LP_EXT_DCDC_EN_GPIO
+    range 0 34
+    default 22
+    help
+      GPIO driven high to run the external core DCDC. Must not be used by
+      anything else and must have no pull-up on the board (the enable needs
+      its pull-down to switch the DCDC off when the pad is released).
+
+config LP_EXT_DCDC_PDS_KEEP
+    bool "Keep the external DCDC on through PDS"
+    depends on LP_EXT_DCDC_EN_GPIO
+    default y
+    help
+      y: the DCDC stays on through PDS (core at the DCDC voltage, EA8103
+      Iq ~1 uA plus the enable pull-down current). Best when the sleeps are
+      short and the wakes busy (DTIM keep-alive: the RX windows run on the
+      DCDC).
+      n: the DCDC is switched off before PDS and the core sleeps on the
+      LDO11 retention rail at LP_LDO11_RT_SEL (0.90 V by default). Can be
+      the lower floor for long suspends; the lp_fw wake windows then run on
+      LDO11 until the next full-firmware wake.
+      Which one is lower depends on the board: measure both
+      (`lp dcdcen pds keep|off` switches at run time).
 
 config LP_LDO11_RT_SEL
     int "LDO11 retention voltage select for LP standby (HBN_GLB[27:24])"
@@ -209,6 +266,22 @@ config LP_AON_WDT_MASK_BIT
     range 12 20
     default 17
 
+config LP_AON_WDT_AWAKE
+    bool "Keep the AON watchdog running after the full wake"
+    depends on LP_AON_WDT
+    default n
+    help
+      Re-arm the AON watchdog at the full wake instead of stopping it;
+      the FreeRTOS idle hook kicks it. A part that keeps the idle task
+      out (ISR livelock, hang in the tickless hook) resets after the
+      timeout.
+
+config LP_AON_WDT_AWAKE_MASK_BIT
+    int "Awake AON watchdog timeout: 2^(n+1) / 32768 s"
+    depends on LP_AON_WDT_AWAKE
+    range 12 19
+    default 18
+
 config LP_FW_RUN_VCORE
     bool "Lower the core voltage from the PLL lock to the listen gate"
     depends on WIFI_LP_APP_SUPPORT && IPRO6
@@ -230,9 +303,21 @@ config LP_AGGRESSIVE
     depends on WIFI_LP_APP_SUPPORT && IPRO6 && LP_AON_WDT
     default n
     help
-      evb1 demo only: other parts wedge with the DCDCLG listen rail.
+      bench sample only: other parts wedge with the DCDCLG listen rail.
       Builds the LP blob with these settings and sets the XTAL32K
       RX lead default to 720 us.
+
+config LP_DCDC11_WAKE
+    bool "Aggressive LP blob for a fixed external DCDC11 core"
+    depends on LP_AGGRESSIVE
+    default n
+    help
+      For a board whose core runs on a fixed external DCDC11, not on
+      the SoC LDO11. No vcore step in the listen window or the crystal
+      wait (code 0xA), T3T bit 0 (early rail raise before the sleep
+      tail), RF LDO powered at t2 entry (LDOEARLY). RX lead stays 720 us.
+      On an LDO11 board it removes the DVS and costs power. Built in
+      build_aggressive_dcdc11/.
 
 config IPRO_WIFI_PS
     bool "WiFi datapath resume across PDS (macsw key RAM / MAC HW re-program)"
@@ -776,6 +861,18 @@ config OCRAM_RETAINED_HEAP_MIN
       under CONFIG_OCRAM_NORET_SCRATCH_ONLY. Size it from the measured
       minimum-ever free heap plus a margin.
 
+config IPRO_PQC_FW
+    bool "IPRO6 post-quantum firmware signature: PQC flash layout"
+    depends on IPRO6
+    default n
+    help
+      Set it in both ipro_boot2 and the firmware. It moves the partition
+      tables to 0x18000 / 0x19000 and FW slot A to 0x1A000, which gives
+      boot2 a 96 KB partition. Flash with
+      apps/platform/ipro_boot2/partition/partition_cfg_2M_pqc.toml.
+      Images built with and without this option do not run on the same
+      flash layout.
+
 config HAL_LP_STACK_WORDS
     int "IPRO7 hal_lp PDS entry/wake stack (32-bit words)"
     depends on IPRO7
@@ -977,6 +1074,15 @@ config SEC_ENG_HAL_V2_CHUNK
     default 256
     help
       Size of each per-block DMA scratch buffer; a multiple of 128.
+
+config SEC_ENG_HAL_V2_TRNG_ERR_HOOK
+    bool "SEC_ENG HAL v2 TRNG error hook"
+    depends on SEC_ENG_HAL_V2
+    default n
+    help
+      hal_sec_trng_v2_set_err_hook: hal_sec_trng_v2_read calls the
+      hook on a failed block, before it re-instantiates the TRNG
+      (which clears ht_error) and retries. PSA_FIDO selects it.
 
 endmenu
 

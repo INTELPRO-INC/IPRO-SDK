@@ -51,7 +51,7 @@ static dma_ch_handle_t audio_dma_handle = NULL;
  * whose pga_gain lands in the same AUDADC_CMD.PGA_GAIN field that
  * AUADC_SetAnalogGain() writes. Every caller sets the gain first and then
  * calls init, so init has to apply the requested code rather than a constant,
- * or the request is lost (tracker/ipro7#432). 42 dB stays the default: it is
+ * or the request is lost. 42 dB stays the default: it is
  * what init always programmed, so a caller that never sets a gain is
  * unaffected.
  */

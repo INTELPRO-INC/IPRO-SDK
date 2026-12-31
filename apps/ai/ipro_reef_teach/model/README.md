@@ -12,10 +12,7 @@
 | Format | SPKB: `.inm` trunk for the NPU (16 of 16 layers), float16 head, quantisation parameters, CRC (`spkb_hdr_t` in `../src/spk_model.c`) |
 | Voiceprint | 192 values (`CONFIG_AI_SPK_EMBEDDING_DIM=192`) |
 
-Flash it with the firmware: build the mfg payload with
-`python3 apps/ai/ipro_reef_teach/mfg_payload.py --voice apps/ai/ipro_reef_teach/model/model_b.spkb --mode image -o reef_teach_mfg.bin`
-and pass it to IntelProCube with `--mfg` (`../../ipro_reef_teach/README.md`, *Build and flash*).
-
-Or deploy it over USB with the IPRO AI Studio command line: `ipro-ai model pack`
-makes a package from the `.spkb`, and `ipro-ai deploy` sends it; the board checks
-its CRC and keeps it through the model store.
+It is linked into the firmware (`../voice/spk_blob.S`, since 2026-12-01): building
+and flashing `ipro_reef_teach` is all it takes, and replacing this file and
+rebuilding is how the model is changed. It has no mfg slot any more, so it is
+not flashed with `--mfg` and cannot be deployed over USB.

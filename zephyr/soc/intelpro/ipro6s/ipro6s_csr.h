@@ -2,7 +2,7 @@
  * Copyright (c) 2026 INTELPRO
  * SPDX-License-Identifier: Apache-2.0
  *
- * Nuclei N300 vendor CSRs used by the IPRO6S Zephyr port. Values are taken
+ * Core-specific RISC-V CSRs used by the IPRO6S Zephyr port. Values are taken
  * from bsp/drivers/ipro6s_soc/risc-v/Core/Include/riscv_encoding.h; this
  * header exists so assembly and Zephyr C code do not have to pull in the
  * whole NMSIS tree.
@@ -11,14 +11,14 @@
 #ifndef ZEPHYR_SOC_INTELPRO_IPRO6S_CSR_H_
 #define ZEPHYR_SOC_INTELPRO_IPRO6S_CSR_H_
 
-/* Nuclei ECLIC CSRs (IPRO6S_ prefix: the SDK's riscv_encoding.h defines the
+/* ECLIC CSRs (IPRO6S_ prefix: the SDK's riscv_encoding.h defines the
  * bare names with a different spelling, which would trip -Wredefined). */
 #define IPRO6S_CSR_MTVT            0x307
 #define IPRO6S_CSR_MNXTI           0x345
 #define IPRO6S_CSR_MINTSTATUS      0x346
 #define IPRO6S_CSR_MTVT2           0x7EC
 
-/* Nuclei core control CSRs */
+/* Core control CSRs */
 #define IPRO6S_CSR_MCOUNTINHIBIT   0x320
 #define IPRO6S_CSR_MILM_CTL        0x7C0
 #define IPRO6S_CSR_MDLM_CTL        0x7C1
@@ -51,7 +51,7 @@
 #define IPRO6S_MSTATUS_FS_INITIAL      0x00002000
 
 /*
- * IREGION: the Nuclei "internal region" holding the ECLIC and the private
+ * IREGION: the core's "internal region" holding the ECLIC and the private
  * systimer. Its base is read from MIRGB_INFO[31:10] at run time; the SoC
  * never publishes it as a constant.
  */

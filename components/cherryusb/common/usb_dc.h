@@ -296,10 +296,12 @@ typedef struct {
     uint32_t setup_fail;        /* Setup packet rx_count != 8 */
     /* OUT path diagnostic counters */
     uint32_t out_entry;         /* OUT path entered */
-    uint32_t out_busy_timeout;  /* wait_ready timeout in OUT path */
-    uint32_t out_rxcount_zero;  /* rx_count == 0 (first read) */
-    uint32_t out_rxz_still;     /* still 0 after retry delay */
-    uint32_t out_rxz_recovered; /* non-zero after retry delay */
+    /* Bulk/interrupt OUT (drv_usb_out_packet_count): EP_DONE with EP_RDY still
+     * set while bytes were landing, so the ISR waited for that packet. */
+    uint32_t out_busy_timeout;
+    uint32_t out_rxcount_zero;  /* EP_RDY clear and rx_count == 0 at the first read */
+    uint32_t out_rxz_still;     /* empty completion: still 0 after the hold, re-armed */
+    uint32_t out_rxz_recovered; /* the count changed during the hold */
     uint32_t out_short_pkt;     /* rx_count > 0 && rx_count < ep_mps */
     uint32_t out_xferlen_zero;  /* xfer_len == 0 (natural completion) */
     uint32_t out_more_data;     /* normal set_ready (more data expected) */
@@ -319,6 +321,10 @@ typedef struct {
     /* RX FIFO overflow found at EP_DONE: the FIFO was cleared and the transfer
      * re-armed (see the OUT CPU path). */
     uint32_t out_fifo_overflow;
+    /* Bulk/interrupt OUT: EP_DONE found the endpoint still armed (EP_RDY set) with
+     * an empty FIFO, i.e. the EP_DONE of a packet an earlier pass already took.
+     * Ignored, the endpoint stays armed. */
+    uint32_t out_stale_done;
 } usb_irq_stats_t;
 
 extern volatile usb_irq_stats_t g_usb_irq_stats;

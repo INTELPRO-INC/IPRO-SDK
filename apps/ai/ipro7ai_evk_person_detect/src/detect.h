@@ -130,4 +130,15 @@ bool detect_get_print(void);
 
 void detect_get_stats(detect_stats_t *out);
 
+#ifdef DETECT_NPU_HOOKS
+/* For an app that runs other models on the NPU too. The NPU keeps the registers of the
+ * model loaded last, so the app provides these two: enter takes the NPU and points it back
+ * at this model, exit releases it once the outputs have been decoded. The handle lets the
+ * app share this model's work buffer. */
+#include <iproai_core.h>
+void detect_npu_enter(iproai_model_hdl_t hdl);
+void detect_npu_exit(iproai_model_hdl_t hdl);
+iproai_model_hdl_t detect_npu_handle(void);
+#endif
+
 #endif /* DETECT_H */

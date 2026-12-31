@@ -62,6 +62,22 @@ static void test_conversions(void)
     CHECK(pm_lpclk_us_to_ticks_ppm(1000000U, 0) == 32768U);
     CHECK(pm_lpclk_us_to_ticks_ppm(1000000U, 100) == 32771U);
     CHECK(pm_lpclk_us_to_ticks_ppm(0U, 500) == 0U);
+    /* An RC32K without its trim, 16.4 % slow: a sleep asked for in microseconds, turned into
+     * ticks and - when the chip is back - into time again, is the sleep that was asked for.
+     * (With "less ppm" for "divided by 1 + ppm" it came out 2.7 % short: 460 ms in 17 s.) */
+    {
+        const int32_t slow = -164000;
+        const uint64_t asked_us = 17000000U;
+        const uint64_t ticks = pm_lpclk_us_to_ticks_ppm(asked_us, slow);
+        const uint64_t back_us = pm_lpclk_ticks_to_counts_ppm(ticks, slow) / 4U;
+
+        CHECK(ticks == 465699U);
+        CHECK(back_us > asked_us - 40U && back_us < asked_us + 40U);     /* (a tick is 36 us of that clock) */
+        /* ...and a second of that clock's ticks is 1.196 s */
+        CHECK(pm_lpclk_ticks_to_counts_ppm(32768U, slow) == 4784688U);
+        /* a clock that could not be: the estimate, and no division by nothing */
+        CHECK(pm_lpclk_ticks_to_counts_ppm(32768U, -1000000) == 8000000U);
+    }
 
     /* window: 32800 ticks against 4 s... 1 s of MTIME = +976 ppm */
     CHECK(pm_lpclk_window_ppm(32800U, 4000000U) == 976);
@@ -83,7 +99,7 @@ static void test_rebase_target(void)
     CHECK(pm_lpclk_rebase_target(&before, 22U, 0U, 0) == 5000000U + ((33U * 15625U) / 128U));
     /* with a +200 ppm RTC: the sleep was a bit shorter in MTIME */
     before.rtc = 0U;
-    CHECK(pm_lpclk_rebase_target(&before, 32768U * 10U, 0U, 200) == 5000000U + 40000000U - 8000U);
+    CHECK(pm_lpclk_rebase_target(&before, 32768U * 10U, 0U, 200) == 5000000U + 40000000U - 7999U);
 }
 
 static void awake(uint64_t us)

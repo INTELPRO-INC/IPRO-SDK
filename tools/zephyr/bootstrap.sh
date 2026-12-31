@@ -75,6 +75,57 @@ make_venv() {
     [[ -x .venv/bin/pip ]]
 }
 
+# A venv is not relocatable: pip writes the absolute path of the venv's python
+# into every script in .venv/bin (on the "#!" line, or for a long path in a
+# "'''exec' ..." line under "#!/bin/sh"). CI restores .venv from a cache that
+# another job saved in its own build directory (builds/<runner>/0, /1, ...), so
+# west and pip can point at a python that does not exist here and fail with
+# "cannot execute: required file not found". Repoint them at this workspace.
+relocate_venv() {
+    python3 - "${WS}/.venv/bin" <<'PY'
+import os
+import re
+import sys
+
+bindir = sys.argv[1]
+# Interpreter paths inside some other venv's bin directory.
+other = re.compile(rb"(/[^\s\"']*/\.venv/bin/)(python[0-9.]*)")
+
+def repoint(m):
+    if m.group(1).decode() == bindir + "/":
+        return m.group(0)
+    return (bindir + "/").encode() + m.group(2)
+
+for name in os.listdir(bindir):
+    path = os.path.join(bindir, name)
+    if os.path.islink(path) or not os.path.isfile(path):
+        continue
+    with open(path, "rb") as f:
+        head = f.read(1024)
+        if not head.startswith(b"#!"):
+            continue
+        body = head + f.read()
+    lines = body.split(b"\n", 2)
+    # Only the interpreter lines: line 1, and line 2 of pip's long-path launcher
+    # ("#!/bin/sh" then "'''exec' "<python>" "$0" "$@"").
+    launcher = (lines[0].strip() == b"#!/bin/sh" and len(lines) > 1
+                and lines[1].startswith(b"'''exec'"))
+    n = 2 if launcher else 1
+    fixed = [other.sub(repoint, l) for l in lines[:n]] + lines[n:]
+    if fixed != lines:
+        with open(path, "wb") as f:
+            f.write(b"\n".join(fixed))
+PY
+}
+
+if [[ -d .venv/bin ]]; then
+    relocate_venv || true
+    if ! .venv/bin/west --version >/dev/null 2>&1; then
+        echo "[bootstrap] the cached venv does not run in this directory, recreating it"
+        rm -rf .venv
+    fi
+fi
+
 if [[ ! -x .venv/bin/west ]]; then
     echo "[bootstrap] creating python venv"
     make_venv || { echo "[bootstrap] could not create a venv with pip (install python3-venv or virtualenv)" >&2; exit 1; }

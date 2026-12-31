@@ -22,7 +22,7 @@
 #include "task.h"
 #include "semphr.h"
 #if defined(CONFIG_IPRO7)
-/* Nuclei core CSR helpers and ECLIC (IPRO7 has no ipro_irq.h shim) */
+/* CPU core CSR helpers and ECLIC (IPRO7 has no ipro_irq.h shim) */
 #include "ipro7.h"
 #include <system_soc.h>
 static inline uintptr_t ipro_irq_save(void)

@@ -57,9 +57,17 @@ typedef enum
  * the game is drawn into every frame by the CPU (mirror + bars + text), which
  * held a 1280x720 encode to ~11 fps; at 640x360 it encodes 30 fps, which
  * Full-Speed USB also carries. The Teach build (CONFIG_UVC_TEACH) draws the
- * same way and streams the same size.
+ * same way and streams the same size, and so does the thermal fusion build
+ * (CONFIG_UVC_FUSION, apps/ai/ipro_reef_thermal_fusion). The voice panel (CONFIG_UVC_PANEL,
+ * apps/ai/ipro_reef_voice_panel) has no sensor and streams its 480x320 screens.
  */
-#if defined(CONFIG_IPRO7AI_REEF) && (defined(CONFIG_UVC_RPS) || defined(CONFIG_UVC_TEACH))
+#if defined(CONFIG_IPRO7AI_REEF) && defined(CONFIG_UVC_PANEL)
+/* the voice panel: its 480x320 screens, also sent to the J_IO SPI LCD (src/lcd_spi.c) */
+#define UVC_RES_MODE ISP_RES_MODE_360P     /* unused: the panel has no sensor */
+#define UVC_WIDTH    480u
+#define UVC_HEIGHT   320u
+#elif defined(CONFIG_IPRO7AI_REEF) && \
+    (defined(CONFIG_UVC_RPS) || defined(CONFIG_UVC_TEACH) || defined(CONFIG_UVC_FUSION))
 #define UVC_RES_MODE ISP_RES_MODE_360P
 #define UVC_WIDTH    640u
 #define UVC_HEIGHT   360u

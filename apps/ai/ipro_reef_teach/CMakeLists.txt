@@ -37,6 +37,7 @@ target_sources(app PRIVATE
     # voiceprints (sensor/rgb_led.c is the same file: one copy is built)
     ${VOICE_DIR}/rgb_led.c
     ${VOICE_DIR}/spk_model.c
+    ${VOICE_DIR}/spk_blob.S
     ${VOICE_DIR}/voice.c
     ${VOICE_DIR}/voice_link.c
     ${VOICE_DIR}/voice_cli.c
@@ -72,13 +73,20 @@ target_sources(app PRIVATE
     ${CMAKE_SOURCE_DIR}/components/sensor/sc101iot.c
 )
 
-# mfg slots (offsets from the partition's start; src/reef_mode.h)
+# The voiceprint model is linked into the firmware (voice/spk_blob.S finds it by .incbin
+# through the include path; rebuild when it changes), so a plain firmware flash has the
+# voice mode working. The image and Sensor models keep their mfg slots (offsets from the
+# partition's start; src/reef_mode.h).
+set_property(SOURCE ${VOICE_DIR}/spk_blob.S TARGET_DIRECTORY app
+             APPEND PROPERTY COMPILE_OPTIONS -I${CMAKE_CURRENT_SOURCE_DIR}/model)
+set_property(SOURCE ${VOICE_DIR}/spk_blob.S TARGET_DIRECTORY app
+             APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/model/model_b.spkb)
 target_compile_definitions(app PRIVATE
     REEF_TEACH_COMBINED
+    REEF_VOICE_BUILTIN
     REEF_MODE_OFFSET=0x1000u
-    VOICE_MFG_OFFSET=0x2000u    VOICE_MFG_SIZE=0x70000u
-    TEACH_MFG_OFFSET=0x72000u   TEACH_MFG_SIZE=0x80000u
-    SENSOR_MFG_OFFSET=0xF2000u  SENSOR_MFG_SIZE=0x40000u
+    TEACH_MFG_OFFSET=0x2000u    TEACH_MFG_SIZE=0x80000u
+    SENSOR_MFG_OFFSET=0x82000u  SENSOR_MFG_SIZE=0x40000u
 )
 target_compile_options(app PRIVATE -Wall -Wno-cast-function-type)
 # the camera side as in ipro7_uvc_cam (CONFIG_SINGLE_PRECISION_FLOAT there)

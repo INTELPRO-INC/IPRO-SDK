@@ -33,6 +33,10 @@ static struct {
     wifi_mgmr_scan_params_t config;
     struct cfgrwnx_scan command;
     ipro_wifi_scan_snapshot observations;
+    /* Per BSSID: how often the kept SSID was seen, and the latest different one
+     * with its count. A single damaged beacon must not replace the SSID. */
+    uint8_t hits[IPRO_WIFI_SCAN_CAPACITY], other_hits[IPRO_WIFI_SCAN_CAPACITY];
+    uint8_t other_length[IPRO_WIFI_SCAN_CAPACITY], other[IPRO_WIFI_SCAN_CAPACITY][32];
 } scan;
 
 static bool task_context(void)
@@ -60,14 +64,36 @@ void fhost_scan_request_observed(int vif, uint32_t id, const struct fhost_scan_o
             if (memcmp(scan.observations.entries[i].bssid, entry->bssid, 6) == 0) break;
         if (i < IPRO_WIFI_SCAN_CAPACITY) {
             ipro_wifi_scan_entry *out = &scan.observations.entries[i];
-            memset(out, 0, sizeof(*out));
-            memcpy(out->ssid, entry->ssid, entry->ssid_length);
+            const bool fresh = i == scan.observations.count;
+            const bool same = !fresh && out->ssid_length == entry->ssid_length &&
+                              memcmp(out->ssid, entry->ssid, entry->ssid_length) == 0;
+            /* A BSSID is heard several times per scan. Beacons damaged while BLE
+             * shares the radio (seen on the bench, 2026-10-07) differ from the
+             * repeated SSID: keep the SSID heard most often, the first on a tie. */
+            bool take = fresh;
+            if (same) { if (scan.hits[i] < UINT8_MAX) ++scan.hits[i]; }
+            else if (!fresh) {
+                const bool repeat = scan.other_length[i] == entry->ssid_length &&
+                                    memcmp(scan.other[i], entry->ssid, entry->ssid_length) == 0;
+                scan.other_hits[i] = !repeat ? 1 : scan.other_hits[i] < UINT8_MAX ? scan.other_hits[i] + 1 : UINT8_MAX;
+                if (!repeat) { memcpy(scan.other[i], entry->ssid, entry->ssid_length); scan.other_length[i] = entry->ssid_length; }
+                take = scan.other_hits[i] > scan.hits[i];
+                if (take) { /* The alternative now wins: swap the counts. */
+                    memcpy(scan.other[i], out->ssid, out->ssid_length); scan.other_length[i] = out->ssid_length;
+                    const uint8_t kept = scan.hits[i]; scan.hits[i] = scan.other_hits[i]; scan.other_hits[i] = kept;
+                }
+            }
+            if (take) {
+                memset(out->ssid, 0, sizeof(out->ssid));
+                memcpy(out->ssid, entry->ssid, entry->ssid_length);
+                out->ssid_length = entry->ssid_length;
+                if (fresh) { scan.hits[i] = 1; scan.other_hits[i] = 0; scan.other_length[i] = 0; }
+            }
             memcpy(out->bssid, entry->bssid, sizeof(out->bssid));
-            out->ssid_length = entry->ssid_length;
             out->channel = entry->channel;
             out->rssi = entry->rssi;
             out->auth = entry->auth <= 7 ? entry->auth : 255;
-            if (i == scan.observations.count) ++scan.observations.count;
+            if (fresh) ++scan.observations.count;
         }
     }
     taskEXIT_CRITICAL();

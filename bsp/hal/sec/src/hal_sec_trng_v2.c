@@ -32,6 +32,22 @@ static const uint16_t trng_v2_reg_off[HAL_SEC_TRNG_V2_REGS] = {
     [HAL_SEC_TRNG_V2_PROT_RD] = SEC_ENG_SE_CTRL_PROT_RD_OFFSET,
 };
 
+#ifdef CONFIG_SEC_ENG_HAL_V2_TRNG_ERR_HOOK
+static void (*trng_v2_err_hook)(void);
+
+void hal_sec_trng_v2_set_err_hook(void (*fn)(void))
+{
+    trng_v2_err_hook = fn;
+}
+#define TRNG_V2_ERR_HOOK() do { \
+        if (trng_v2_err_hook) { \
+            trng_v2_err_hook(); \
+        } \
+    } while (0)
+#else
+#define TRNG_V2_ERR_HOOK() ((void)0)
+#endif
+
 int hal_sec_trng_v2_init(void)
 {
 #ifdef CONFIG_IPRO7
@@ -75,6 +91,7 @@ int hal_sec_trng_v2_read(uint8_t *buf, size_t len)
 
         ret = trng_v2_block(tmp);
         if (ret != HAL_SEC_V2_OK) {
+            TRNG_V2_ERR_HOOK();
             /* re-instantiate (clears ht_error), retry once */
             Sec_Eng_Trng_Disable();
             if (hal_sec_trng_v2_init() == HAL_SEC_V2_OK) {

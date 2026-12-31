@@ -194,6 +194,16 @@ config OPENTHREAD_COMMISSIONER
       Enable Thread Commissioner role, which allows devices to
       authenticate and commission new devices onto the Thread network.
 
+config OPENTHREAD_COMMISSIONER_MAX_JOINER_ENTRIES
+    int "Joiner entries the Commissioner holds at once"
+    depends on OPENTHREAD_COMMISSIONER
+    range 1 64
+    default 2
+    help
+      OPENTHREAD_CONFIG_COMMISSIONER_MAX_JOINER_ENTRIES. OpenThread's default
+      is 2: a third commissioning window fails with NoBufs until one closes.
+      Each entry costs ~60 B of RAM.
+
 config OPENTHREAD_JOINER
     bool "Enable Joiner"
     default y
@@ -271,6 +281,17 @@ config THREAD_BR_BLE_MANAGEMENT
       Connections, a locally opened initial pairing window, and persistent
       bonds. Independent of the BR's optional Matter accessory server.
 
+config THREAD_BR_PANEL
+    bool "IPRO6M EVK status panel (LVGL on the ILI9341)"
+    depends on THREAD_BR_BLE_MANAGEMENT && COMPONENTS_LVGL_ENABLE && COMPONENTS_IPRO6M_EVK_ENABLE
+    default n
+    help
+      Show the setup QR code (while no phone is bonded) and the Wi-Fi, Thread,
+      RCP and BLE state on the IPRO6M EVK's 2.8" LCD. LVGL runs without an
+      OS layer in one low-priority task; its pool, draw buffer and the task
+      stack sit in the unused tail of the Wi-Fi RAM (.wram_bss), so the BR
+      heap is untouched. Settings: the app's panel/lv_conf_app.h.
+
 config THREAD_BR_BLE_STACK_WORDS
     int "BR BLE management worker stack (32-bit words)"
     depends on THREAD_BR_BLE_MANAGEMENT
@@ -298,6 +319,84 @@ config THREAD_BR_BLE_DEMO_PASSKEY
     depends on THREAD_BR_BLE_DEMO_PAIRING
     range 0 999999
     default 123456
+
+config THREAD_BR_BLE_FACTORY_PAIRING
+    bool "BLE pairing with the unit's factory record (QR label)"
+    depends on THREAD_BR_BLE_MANAGEMENT && BT_APP_PASSKEY && !THREAD_BR_BLE_DEMO_PAIRING
+    default n
+    help
+      Read the per-unit factory record from the 'factory' partition
+      (0x1F0000) at boot. Its passkey is used for LE Secure Connections
+      passkey entry (the BR is the display side through app_passkey and
+      never logs it); its setup id goes into the advertised name
+      "IPRO BR XXXX" and the manufacturer data. Without a valid record the
+      BR logs "no factory record" and behaves as the console profile: a
+      random passkey on the UART, pairing only through br_ble_open.
+
+config THREAD_BR_BLE_AUTO_WINDOW_S
+    int "Pairing window opened at boot without a bond (seconds, 0 = console only)"
+    depends on THREAD_BR_BLE_FACTORY_PAIRING
+    range 0 3600
+    default 600
+    help
+      With a valid factory record and no bond, pairing opens by itself for
+      this long once the BLE Host is up. 0 leaves br_ble_open as the only way.
+
+config THREAD_BR_BLE_PAIR_ATTEMPTS
+    int "Pairing attempts per pairing window"
+    depends on THREAD_BR_BLE_MANAGEMENT && !THREAD_BR_BLE_DEMO_PAIRING
+    range 1 20
+    default 5
+    help
+      The window closes after this many pairing attempts (it also closes on
+      a successful bond and on expiry).
+
+config THREAD_BR_BLE_TAKEOVER_WINDOW_S
+    int "New bond replacing the old one after boot (seconds, 0 = off)"
+    depends on THREAD_BR_BLE_FACTORY_PAIRING
+    range 0 0 if !BT_KEYS_OVERWRITE_OLDEST
+    range 0 3600
+    default 0
+    help
+      With a valid factory record and a bond, accept a new pairing for this
+      long once the BLE Host is up; the new bond replaces the old one. This
+      recovers a lost phone without a console but needs the label passkey and
+      power control. Off by default: a bonded BR cannot be taken over.
+
+config THREAD_BR_BLE_REKEY_WINDOW_S
+    int "Re-key window for the bonded phone after boot (seconds, 0 = off)"
+    depends on THREAD_BR_BLE_FACTORY_PAIRING
+    range 0 3600
+    default 300
+    help
+      With a valid factory record and a bond (and no takeover window), let
+      the bonded phone pair again for this long after every boot, counted
+      from power-on. Only a peer whose identity address equals the stored
+      bond's is admitted, with the label passkey and the attempt limit; its
+      new keys replace the old ones in the same slot. Recovers a phone that
+      removed its pairing without a factory reset. Advertised as
+      PAIRING|BONDED|REKEY.
+
+config THREAD_BR_BLE_REKEY_LAN_WINDOW_S
+    int "Re-key window opened by the LAN BLE_REKEY_OPEN command (seconds)"
+    depends on THREAD_BR_LAN_MANAGEMENT
+    range 1 3600
+    default 120
+    help
+      Length of the window opened by LAN opcode 12 (BLE_REKEY_OPEN, LAN
+      token required, refused over BLE): a re-key window for the bonded
+      phone, or a first-pairing window when the BR has no bond.
+
+config THREAD_BR_HEAP_TRACE
+    bool "Debug: trace FreeRTOS heap blocks by caller (shell br_heap)"
+    depends on THREAD_WIFI_BORDER_ROUTER
+    default n
+    help
+      Wraps pvPortMalloc/vPortFree and malloc/calloc/realloc at link time
+      and keeps a 512-entry table of live heap blocks with their caller,
+      task and sequence number (about 12 KB of RAM, a table walk per call).
+      `br_heap mark` then `br_heap since` lists what an operation left
+      allocated. Bench builds only.
 
 config THREAD_BR_AUTOMATIC_BACKBONE
     bool "Manage BR backbone readiness automatically"

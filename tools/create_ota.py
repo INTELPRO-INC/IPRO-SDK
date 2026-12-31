@@ -54,6 +54,7 @@ import argparse
 import hashlib
 import lzma
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -90,6 +91,25 @@ def config_version(product):
     raise SystemExit(f"ERROR: {key} not found in {rel}")
 
 
+def built_version(product, image_path):
+    """(version, where) of the image: from the generated autoconf.h of the
+    build that made it (<build dir>/include/generated/autoconf.h, next to
+    build_out/), which is the configuration it was really built with - a
+    DEFCONFIG build (build_lp/) reads defconfig_lp, not .config. Falls back to
+    the app's .config when the image is not in a build tree."""
+    _, key = VERSION_CONFIG[product]
+    build_dir = os.path.dirname(os.path.dirname(os.path.abspath(image_path)))
+    autoconf = os.path.join(build_dir, "include", "generated", "autoconf.h")
+    if os.path.basename(os.path.dirname(os.path.abspath(image_path))) == "build_out" \
+            and os.path.isfile(autoconf):
+        with open(autoconf) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 3 and parts[0] == "#define" and parts[1] == key:
+                    return int(parts[2], 0), autoconf
+    return config_version(product), VERSION_CONFIG[product][0]
+
+
 def _der_sig_to_rs(der):
     """ECDSA DER SEQUENCE{INTEGER r, INTEGER s} -> 64-byte r||s."""
     def read_int(buf, i):
@@ -106,20 +126,37 @@ def _der_sig_to_rs(der):
     return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
+def _ecdsa_sha256_der(key_path, message):
+    """ECDSA-SHA256 signature (DER) of `message`: with the Python package
+    `cryptography` when it is installed, else with the openssl command (most
+    Windows computers have no openssl on the PATH)."""
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+    except ImportError:
+        ec = None
+    if ec is not None:
+        with open(key_path, "rb") as f:
+            key = serialization.load_pem_private_key(f.read(), password=None)
+        return key.sign(message, ec.ECDSA(hashes.SHA256()))
+    if shutil.which("openssl") is None:
+        raise SystemExit("ERROR: signing needs `python -m pip install cryptography` "
+                         "or the openssl command")
+    with tempfile.TemporaryDirectory() as td:
+        msg = os.path.join(td, "signed.bin")
+        with open(msg, "wb") as f:
+            f.write(message)
+        return subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path, msg],
+                              check=True, capture_output=True).stdout
+
+
 def sign_header(header, key_path, product_id, hw_id, fw_version, unpacked_len, key_id):
-    """Fill the signature block of a 512-byte header (openssl does the ECDSA,
-    so no Python crypto package is needed)."""
+    """Fill the signature block of a 512-byte header."""
     h = bytearray(header)
     h[96:100] = SIG_MAGIC
     struct.pack_into("<IIIII", h, 100, product_id, hw_id, fw_version,
                      unpacked_len, key_id)
-    with tempfile.TemporaryDirectory() as td:
-        msg = os.path.join(td, "signed.bin")
-        with open(msg, "wb") as f:
-            f.write(bytes(h[0:120]))
-        der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path, msg],
-                             check=True, capture_output=True).stdout
-    h[120:184] = _der_sig_to_rs(der)
+    h[120:184] = _der_sig_to_rs(_ecdsa_sha256_der(key_path, bytes(h[0:120])))
     return bytes(h)
 
 
@@ -225,14 +262,15 @@ def main():
         if args.product is None:
             print("ERROR: --sign-key needs --product")
             sys.exit(1)
-        built = config_version(args.product)
+        built, where = built_version(args.product, args.input)
         if args.fw_version is None:
             args.fw_version = built
+            print(f"Version {built} from {os.path.relpath(where)}")
         elif args.fw_version != built and not args.force_version:
             # A package claiming another version than the image it carries
             # would defeat (or wrongly trip) the device's anti-rollback check.
             print(f"ERROR: --fw-version {args.fw_version} != {built} in "
-                  f"{VERSION_CONFIG[args.product][0]} (the image's own version)")
+                  f"{os.path.relpath(where)} (the image's own version)")
             sys.exit(1)
         header = sign_header(header, args.sign_key, PRODUCTS[args.product],
                              args.hw_id, args.fw_version, len(fw_data), args.key_id)

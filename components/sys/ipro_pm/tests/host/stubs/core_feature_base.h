@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Proprietary
  */
 
-/* host stub: Nuclei core helpers used by ipro_pm */
+/* host stub: CPU core helpers used by ipro_pm */
 #ifndef HOST_CORE_FEATURE_BASE_H
 #define HOST_CORE_FEATURE_BASE_H
 void host_wfi(void);

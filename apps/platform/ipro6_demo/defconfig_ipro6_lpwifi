@@ -3,7 +3,7 @@
 #
 # Build:  make DEFCONFIG=defconfig_ipro6_lpwifi   (output in build_ipro6_lpwifi/)
 # Same as defconfig_ipro6_lp but with the full WiFi6 STA stack ENABLED so the
-# normal firmware can associate to an AP (e.g. LAB03), then seed iot2lp_para
+# normal firmware can associate to an AP, then seed iot2lp_para
 # from the live STA context (lpfw_populate_from_sta) before entering PDS/DTIM.
 # The lp_fw Stage-1 blob is still appended (CONFIG_WIFI_LP_APP_SUPPORT).
 # Mirrors the reference SDK sdio_wifi + lp_fw split (one WiFi image,
@@ -69,7 +69,7 @@ CONFIG_LWIP_LP=y
 CONFIG_COMPONENTS_IPERF_ENABLE=y
 # STA DHCP client (net_al_ext.c dhcp_connect/set_vif_ip in fhost/wifi_mgmr).
 CONFIG_DHCPD=y
-# wpa_supplicant crypto backend (SAE/WPA3 on LAB03 needs mbedtls ECC/bignum).
+# wpa_supplicant crypto backend (SAE/WPA3 on a test AP needs mbedtls ECC/bignum).
 CONFIG_COMPONENTS_MBEDTLS_ENABLE=y
 # ipro6_rf cli_app.c is compiled under WIFI6; its phycli_intc glue (cli_intc.c)
 # needs PHY_CLI. Also gives back `lp rfcal`/`lp rfwarm` on this build.

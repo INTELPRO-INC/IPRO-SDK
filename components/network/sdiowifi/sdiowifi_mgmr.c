@@ -201,7 +201,7 @@ static void ready_cb(void *arg)
 #ifdef DHCP_IN_EMB
     rnms_notify_sta_ip_addr(sdm->rnm);
 #endif
-
+    SDIOWIFI_READY_HOOK();
 #ifdef SDIOWIFI_HEARTBEAT
     rnms_heartbeat_register_failure_cb(sdm->rnm, heartbeat_failure, sdm);
     rnms_heartbeat_start(sdm->rnm, 200, 2);

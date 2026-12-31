@@ -100,12 +100,15 @@
 /* Console TX ring — text only. Drops oldest bytes on overflow so the
  * firmware never blocks when the host has the console port closed. */
 #define CONSOLE_RING_BYTES (4u * 1024u)
-#define TX_CHUNK_BYTES     512u
+/* One short packet per IN transfer (see console_tx_task). */
+#define TX_CHUNK_BYTES     (CDC_MAX_MPS - 1u)
 
 /* Not configured this long after attaching -> detach and attach again, at
  * most ATTACH_RETRIES times, and only before the first configuration (later
  * unconfigured spells are host resets / unplugs). A dumb charger never
  * configures; it just sees the retries and then a device left attached. */
+#define TX_POLL_MS         20u   /* re-check a loaded IN packet this often */
+
 #define ATTACH_TIMEOUT_MS  4000u
 #define ATTACH_RETRIES     2u
 #define DETACH_MS          300u
@@ -137,6 +140,7 @@ static StaticSemaphore_t s_console_sig_buf;
 
 static SemaphoreHandle_t s_tx_done;
 static StaticSemaphore_t s_tx_done_buf;
+static volatile bool     s_tx_busy;     /* an IN transfer owns s_tx_buf */
 
 static StackType_t  s_console_stack[1024];
 static StaticTask_t s_console_tcb;
@@ -221,10 +225,26 @@ static inline void console_ring_push(uint8_t b)
  * the next write still gets its '\r'. */
 static uint8_t s_console_last;
 
+#ifdef CONFIG_USB_CONSOLE_UART_FALLBACK
+#include "hal_uart.h"
+extern int board_get_debug_uart_index(void);
+#endif
+
 static uint32_t console_puts(const uint8_t *data, uint32_t len)
 {
     if (!data || len == 0) return 0;
-    if (s_console_lock == NULL) return 0;   /* pre-init — drop */
+    if (s_console_lock == NULL) {
+#ifdef CONFIG_USB_CONSOLE_UART_FALLBACK
+        /* Bench builds: no USB console this boot (battery mode) - send the
+         * output to the debug UART instead of dropping it. Task context only;
+         * an ISR line is still dropped. */
+        if (!xPortIsInsideInterrupt()) {
+            (void)uart_write(board_get_debug_uart_index(), data, len);
+            return len;
+        }
+#endif
+        return 0;   /* pre-init — drop */
+    }
 
     BaseType_t in_isr = xPortIsInsideInterrupt();
     if (in_isr) {
@@ -332,15 +352,34 @@ static void console_tx_task(void *pv)
             xSemaphoreTake(s_console_sig, pdMS_TO_TICKS(100));
             continue;
         }
+        /* Every transfer is one packet shorter than the endpoint size. The
+         * host ends a read on a short packet, so a reply never waits on the
+         * PC for more data (a whole-packet transfer left the replay's
+         * `FRP ok` acks there, 2026-11-18); and with one packet per transfer
+         * the endpoint's RDY flag tells exactly whether it has left. The
+         * driver's per-packet EP_DONE accounting is not trusted: an EP_DONE
+         * that never came hung the console, an extra one completed early,
+         * and re-arming over a loaded FIFO garbled the stream (tag board
+         * tests, 2026-11-18). */
+        s_tx_busy = true;   /* before the ring empties, so drain never sees a gap */
         memcpy(s_tx_buf, &s_console_ring[off], chunk_len);
         console_advance(chunk_len);
 
+        /* A completion left over from an earlier packet does not count. */
+        (void)xSemaphoreTake(s_tx_done, 0);
         if (ep_start_write_guarded(CDC_IN_EP, s_tx_buf, chunk_len) < 0) {
+            s_tx_busy = false;
             vTaskDelay(pdMS_TO_TICKS(10));   /* host hasn't opened the port */
             continue;
         }
-        /* Short timeout so we re-check s_configured and never hard-block. */
-        (void)xSemaphoreTake(s_tx_done, pdMS_TO_TICKS(500));
+        /* Wait until the packet has left. RDY still set = the host has not
+         * taken it (port closed): keep it, the ring drops its oldest bytes
+         * meanwhile. RDY clear without a completion = a lost EP_DONE. */
+        while (s_configured) {
+            (void)xSemaphoreTake(s_tx_done, pdMS_TO_TICKS(TX_POLL_MS));
+            if (usbd_ep_is_ready(CDC_IN_EP) == 0) break;
+        }
+        s_tx_busy = false;
     }
 }
 
@@ -419,6 +458,16 @@ void usbd_event_handler(uint8_t event)
 
 bool usb_console_is_connected(void) { return s_configured; }
 
+int usb_console_drain(uint32_t timeout_ms)
+{
+    const uint32_t t0 = (uint32_t)mtimer_get_time_ms();
+    while (console_used() != 0 || s_tx_busy) {
+        if (!s_configured || (uint32_t)mtimer_get_time_ms() - t0 >= timeout_ms) return -1;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    return 0;
+}
+
 /* ---- Init ---- */
 static struct usbd_interface s_intf0, s_intf1;
 static struct usbd_endpoint s_ep_out = { .ep_addr = CDC_OUT_EP, .ep_cb = cdc_out_cb };
@@ -463,5 +512,6 @@ int usb_console_init(void)
 #include "usb_console.h"
 int  usb_console_init(void)         { return 0; }
 bool usb_console_is_connected(void) { return false; }
+int  usb_console_drain(uint32_t timeout_ms) { (void)timeout_ms; return 0; }
 
 #endif

@@ -23,7 +23,7 @@
  * eFuse 0x18 (ef_wifi_mac_high): [31:29] chip revision, [28:26] flash_info (0 none, 1 2 MB, 2 4 MB,
  * 3 6 MB, 4 8 MB), [25:24] psram_info (0 none, 1 4 MB, 2 8 MB, 3 16 MB), [23:22] device_info
  * (0 QFN40, 1 QFN40M, 2 QFN56), [21:16] MAC CRC, [15:0] MAC[47:32]. An IPRO6M EVK is QFN56 with
- * 4 MB flash; a sample whose device_info was never burned reads QFN40 (tracker/ipro6#75).
+ * 4 MB flash; a sample whose device_info was never burned reads QFN40.
  * Read only: the burn tool is ipro6_demo's `efuse_devinfo`.
  */
 #ifndef EVK_INFO_H

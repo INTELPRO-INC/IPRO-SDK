@@ -260,11 +260,10 @@ extern int uart_init(int idx, uint16_t caps);
  *   - ECLIC vector for M154_IRQn (lives in MISC, may be wiped).
  *     `ECLIC_Register_IRQ` is still called at the end of wake hook.
  *
- * Snap goes stale if OT changes channel / PAN / addresses /
- * tx_power / cca_mode after the snap was taken. For SED-Thread with
- * a committed Active Dataset and locked parent attachment, none of
- * those change after `is_ready()` → safe. If they do, the engine
- * would need to call `lp_sleep_m154_snap_take()` again to refresh.
+ * Since 2026-11-23 the snapshot is also retaken right before every PDS
+ * entry (lp_pds_sleep_impl), so a short address / PAN / channel change
+ * while attached (a new parent) is not undone by the next wake, and the
+ * restore writes back only configuration bits (m154_snap_wmask).
  * ------------------------------------------------------------------------ */
 
 #define LP_M154_BASE_ADDR (0x3C000000u)
@@ -297,13 +296,54 @@ static void m154_snap_take(void) {
     s_m154_snap_valid = true;
 }
 
+/* Bits of a snapshot register the restore writes back (0: not written).
+ * Same rule as the HAL's own PDS restore (ieee802154_hal_lmac154.c,
+ * hal_pds_wmask): status, interrupt clear/raw, the symbol counter and its
+ * captures, the alarm targets and the soft-reset / BIST commands are
+ * skipped; the command bits that live in configuration registers are written
+ * as 0; so are the alarm interrupt enables (nothing is armed across a sleep,
+ * and the targets would not match the restarted counter). Writing the
+ * snapshot back verbatim replayed whatever RX-on/RX-off/TX-trigger command
+ * and alarm state the MAC happened to hold when the snapshot was taken, on
+ * every wake. */
+static inline ATTR_TCM_SECTION uint32_t m154_snap_wmask(uint32_t off) {
+    switch (off) {
+    case 0x008u: /* SWRST */
+    case 0x014u: /* BIST_CTRL: pattern command */
+    case 0x018u: /* BIST_DLY */
+    case 0x024u: /* INT_CLR */
+    case 0x02Cu: /* INT_RAW */
+    case 0x030u: /* INT */
+        return 0u;
+    case 0x020u: /* INT_EN: ALARM_00..09 */
+        return ~UINT32_C(0x3FF);
+    case 0x0B4u: /* TX_1: TX_TRIG_CMD */
+        return ~UINT32_C(0x1);
+    case 0x0C0u: /* RX_00: RX_MPDU_AES_DDT_TRIG */
+        return ~(UINT32_C(1) << 12);
+    case 0x0C4u: /* RX_01: RX_PHR_ERR_UV_CLR */
+        return ~(UINT32_C(1) << 17);
+    case 0x0E4u: /* RX_09: RX_OFF_CMD, RX_ON_CMD */
+        return ~((UINT32_C(1) << 8) | (UINT32_C(1) << 12));
+    case 0x180u: /* COEX_PRIORITY: RX/TX abort status */
+        return ~(UINT32_C(3) << 28);
+    default:
+        break;
+    }
+    if (off >= 0x040u && off <= 0x088u) { /* SYM_CNT, FRC, captures, alarm targets */
+        return 0u;
+    }
+    return UINT32_MAX;
+}
+
 static ATTR_TCM_SECTION void m154_snap_restore(void) {
     for (uint32_t i = 0; i < LP_M154_SNAP_COUNT; i++) {
-        if (i == LP_M154_SWRST_INDEX || i == LP_M154_SYM_CNT_INDEX) {
+        uint32_t off = LP_M154_SNAP_FIRST + i * 4u;
+        uint32_t wm = m154_snap_wmask(off);
+        if (wm == 0u) {
             continue;
         }
-        *(volatile uint32_t *)((uintptr_t)LP_M154_BASE_ADDR + i * 4) =
-            s_m154_snapshot[i];
+        *(volatile uint32_t *)((uintptr_t)LP_M154_BASE_ADDR + off) = s_m154_snapshot[i] & wm;
     }
 }
 
@@ -502,6 +542,7 @@ void ATTR_TCM_SECTION hal_lp_main(void) {
  * entry freezes every pad and only a cold boot's board_pin_mux_init() clears
  * it); keep it short and TCM-resident. */
 __attribute__((weak)) void otr_lp_app_wake_hook(void) {}
+__attribute__((weak)) void otr_lp_app_pre_sleep_hook(void) {}
 
 __attribute__((weak)) int otr_lp_ble_pre_sleep(void) { return 0; }
 __attribute__((weak)) void otr_lp_ble_wake_restore(void) {}
@@ -552,8 +593,10 @@ static ATTR_TCM_SECTION int lp_wakeup_hook(int wakeup_reason, void *arg) {
     vPortSetupTimerInterrupt();
 
     /* Delegate UART re-init to the weak/strong app hook — see header. */
-    otr_lp_uart_reinit_hook();
+    /* App hook first: with the MISC domain powered down it writes the GLB
+     * clock gates and pin configuration back, which the UART re-init needs. */
     otr_lp_app_wake_hook();
+    otr_lp_uart_reinit_hook();
 
     GLB_PER_Clock_UnGate(GLB_AHB_CLOCK_M154);
     GLB_AHB_MCU_Software_Reset(GLB_AHB_MCU_SW_M154);
@@ -643,7 +686,11 @@ static ATTR_TCM_SECTION int lp_wakeup_hook(int wakeup_reason, void *arg) {
 static uint32_t s_dbg_enter_count;
 static uint32_t s_dbg_short_count;
 static uint32_t s_dbg_pds_attempted_count;
+static uint32_t s_dbg_pds_aborted;      /* entries hal_lp aborted (no power-down) */
 static uint32_t s_dbg_last_sleep_us;
+
+/* Bounded WFI after a PDS entry that did not power down (hal_lp entry guard) */
+#define LP_ENTRY_FALLBACK_MARGIN_US 20000u
 
 static void __attribute__((used)) lp_pds_sleep_impl(void) {
     s_dbg_enter_count++;
@@ -754,12 +801,37 @@ static void __attribute__((used)) lp_pds_sleep_impl(void) {
         return;
     }
 
+    /* Snapshot the MAC as it is now - idle, the radio asleep (the TX/RX
+     * pending gates above) - for this wake's restore. Taken once at attach it
+     * went stale when OpenThread changed the short address or PAN while
+     * staying attached (a new parent): every wake then wrote the old address
+     * back. 97 register reads. Interrupts stay masked from here to the PDS
+     * entry, so no ISR changes what the snapshots hold before the power-down;
+     * one that becomes pending meanwhile aborts the entry (entry guard) and
+     * runs once they are enabled again below. */
+    cpu_global_irq_disable();
+    m154_snap_take();
+    otr_lp_app_pre_sleep_hook();
+
     uint32_t rtc_lo_before, rtc_hi_before;
     HBN_Get_RTC_Timer_Val(&rtc_lo_before, &rtc_hi_before);
     uint64_t rtc_before = ((uint64_t)rtc_hi_before << 32) | rtc_lo_before;
 
-    /* Enter PDS Level 31. Returns after warm wake (via HBN RAM FW). */
-    (void)hal_lp_enter(&cfg, &result);
+    /* Entry guard (as ipro_pm's idle executor sets it): an enabled interrupt
+     * already pending aborts the entry, and if PDS does not take the core the
+     * WFI ends after the requested sleep + LP_ENTRY_FALLBACK_MARGIN_US instead
+     * of parking it forever (MTIME compare at max). Without it a PDS that did
+     * not engage hung the device until the AON watchdog reset it (Reef bench
+     * 2026-11-23: entry 3 of 3 never returned). An aborted entry counts as a
+     * WFI of that length; the RTC read below measures it. */
+    hal_lp_set_entry_guard(true, pds_sleep_us + LP_ENTRY_FALLBACK_MARGIN_US);
+
+    /* Enter PDS Level 31. Returns after warm wake (via HBN RAM FW), or at
+     * once / after the fallback when the entry was aborted. Entered with
+     * interrupts masked, it returns with them masked (hal_lp_enter keeps the
+     * caller's state). */
+    int lp_rc = hal_lp_enter(&cfg, &result);
+    cpu_global_irq_enable();
 
     /* Actual sleep duration from RTC (continues running through PDS).
      * Read BEFORE the direct fast-path TX so `s_last_actual_us` reports
@@ -771,9 +843,14 @@ static void __attribute__((used)) lp_pds_sleep_impl(void) {
     uint32_t total_rtc_ticks = (uint32_t)(rtc_after - rtc_before);
     uint32_t total_us = HAL_LP_RTC_CNT_TO_US(total_rtc_ticks);
 
-    s_sleep_count++;
-    s_last_actual_us = total_us;
-    s_total_actual_us += total_us;
+    if (lp_rc == HAL_LP_ERR_ENTRY_ABORTED) {
+        /* never powered down: a WFI at most, not a deep sleep */
+        s_dbg_pds_aborted++;
+    } else {
+        s_sleep_count++;
+        s_last_actual_us = total_us;
+        s_total_actual_us += total_us;
+    }
 
     /* DEBUG wake-source probe: one line per PDS wake.
      *   req = xExpectedIdleTime FreeRTOS asked for (= time to the NEXT task's
@@ -1052,6 +1129,7 @@ void lp_sleep_get_stats(lp_sleep_stats_t *out) {
     out->short_count = s_dbg_short_count;
     out->pds_attempted = s_dbg_pds_attempted_count;
     out->pds_completed = s_sleep_count;
+    out->pds_aborted = s_dbg_pds_aborted;
     out->last_req_us = s_dbg_last_sleep_us;
     out->last_actual_us = s_last_actual_us;
     out->total_sleep_ms = (uint32_t)(s_total_actual_us / 1000u);
@@ -1076,6 +1154,7 @@ static int cmd_lp_stats(int argc, char **argv) {
     printf("  PDS attempts            : %u\r\n",
            (unsigned)s_dbg_pds_attempted_count);
     printf("  PDS completed           : %u\r\n", (unsigned)s_sleep_count);
+    printf("  PDS entries aborted     : %u\r\n", (unsigned)s_dbg_pds_aborted);
     printf("  last requested sleep us : %u\r\n", (unsigned)s_dbg_last_sleep_us);
     printf("  last actual sleep us    : %u\r\n", (unsigned)s_last_actual_us);
     printf("  gate state              : %s\r\n",

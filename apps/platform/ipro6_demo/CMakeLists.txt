@@ -18,6 +18,11 @@ target_compile_options(app PRIVATE -Werror)
 # =============================================================================
 # SOC Demos (requires CONFIG_DEMO_SOC and CONFIG_SHELL)
 # =============================================================================
+# Tuya cloud demo (defconfig_ipro6_tuya)
+if (CONFIG_COMPONENTS_TUYAOPEN_ENABLE AND CONFIG_SHELL)
+    target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/demo/tuya/tuya_demo.c)
+endif()
+
 if (CONFIG_DEMO_SOC AND CONFIG_SHELL)
 
     # -------------------------------------------------------------------------
@@ -136,6 +141,11 @@ if (CONFIG_DEMO_SOC AND CONFIG_SHELL)
                     ${CMAKE_CURRENT_SOURCE_DIR}/demo/soc/lowpower/lp_tcpdtim.c
                     ${CMAKE_CURRENT_SOURCE_DIR}/demo/soc/lowpower/lp_tickless.c
                 )
+                if (CONFIG_WIFI_TWT_REQ)
+                    target_sources(app PRIVATE
+                        ${CMAKE_CURRENT_SOURCE_DIR}/demo/soc/lowpower/lp_twt.c
+                    )
+                endif()
                 if (CONFIG_LP_WITNESS)
                     target_sources(app PRIVATE
                         ${CMAKE_CURRENT_SOURCE_DIR}/demo/soc/lowpower/lp_rx_witness.c
@@ -288,7 +298,12 @@ endif()
 if (CONFIG_DEMO_LOWPOWER AND CONFIG_IPRO6)
     set(LPFW_DIR ${CMAKE_SOURCE_DIR}/apps/platform/ipro6_lpfw)
     if(EXISTS ${LPFW_DIR}/Makefile)
-        if(CONFIG_LP_AGGRESSIVE)
+        set(LPFW_DCDC11 "")
+        if(CONFIG_LP_AGGRESSIVE AND CONFIG_LP_DCDC11_WAKE)
+            set(LPFW_AGGRESSIVE y)
+            set(LPFW_DCDC11 y)
+            set(LPFW_BIN ${LPFW_DIR}/build_aggressive_dcdc11/ipro6_lpfw.bin)
+        elseif(CONFIG_LP_AGGRESSIVE)
             set(LPFW_AGGRESSIVE y)
             set(LPFW_BIN ${LPFW_DIR}/build_aggressive/ipro6_lpfw.bin)
         else()
@@ -311,6 +326,7 @@ if (CONFIG_DEMO_LOWPOWER AND CONFIG_IPRO6)
         # OBJECT_DEPENDS below needs to re-assemble the .incbin.
         add_custom_target(ipro6_lpfw_image ALL
             COMMAND make -C ${LPFW_DIR} CROSS=${CROSS_COMPILE} LP_AGGRESSIVE=${LPFW_AGGRESSIVE}
+                    LP_DCDC11=${LPFW_DCDC11}
             BYPRODUCTS ${LPFW_BIN}
             COMMENT "Building standalone lp_fw Stage-1 image -> ${LPFW_BIN}"
             VERBATIM
@@ -343,6 +359,11 @@ endif()
 # via __set_main_file() to avoid duplicate symbol errors with --whole-archive
 if (CONFIG_WIFI6 OR CONFIG_BLUETOOTH_LE_ENABLE)
     target_sources(app PRIVATE wl_board_cfg.c)
+endif()
+
+# efuse_devinfo: eFuse 0x18 device-info decode, QFN40 GPIO check, guarded burn
+if (CONFIG_SHELL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/efuse_devinfo_cmd.c)
+    target_sources(app PRIVATE efuse_devinfo_cmd.c)
 endif()
 
 set_property(GLOBAL APPEND PROPERTY SDK_LIBS app)

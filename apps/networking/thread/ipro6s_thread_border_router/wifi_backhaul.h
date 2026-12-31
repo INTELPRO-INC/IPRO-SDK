@@ -49,3 +49,9 @@ bool br_wifi_thread_autostart(void);
  * No profile has result_valid=false. FAILED reports startup/admission failure.
  * This SDK-native struct must not cross the package ABI. NULL returns -1. */
 int br_wifi_boot_status_get(struct br_wifi_boot_status *status);
+
+/* True while the boot restore runs and the saved network has stayed off the air
+ * (NETWORK-NOT-FOUND: status 12, no reason) for two scans with no join attempt
+ * in between. The restore keeps retrying in the background; the BLE Host need
+ * not wait for it. Poll from one task (the BLE worker): it tracks the misses. */
+bool br_wifi_boot_ap_absent(void);

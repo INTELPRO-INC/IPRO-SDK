@@ -29,6 +29,9 @@
 #ifdef CONFIG_WIFI6
 #include "wifi_mgmr_ext.h"
 #include "wifi_mgmr.h"
+#ifdef CONFIG_COMPONENTS_TUYAOPEN_ENABLE
+#include "tkl_ipro.h"
+#endif
 #include "ipro_fw_api.h"
 #include "wl_board_cfg.h"
 
@@ -108,6 +111,9 @@ IPRO_EVENT_DECLARE_BASE(WIFI_EVENT);
 #ifdef CONFIG_DEMO_LOWPOWER
 #include "lp_demo.h"
 #include "drv_hbn.h"   /* HBN_BASE, HBN_RSV0_OFFSET */
+#ifdef CONFIG_WIFI_TWT_REQ
+#include "lp_twt.h"
+#endif
 #endif
 
 /* One line for the bench: where the PT and flash cfg came from */
@@ -898,6 +904,9 @@ static void wifi_event_handler(const ipro_event_t *event, void *user_data)
         case CODE_WIFI_ON_GOT_IP:
             printf("[APP] [EVT] CODE_WIFI_ON_GOT_IP\r\n");
             printf("[SYS] Memory left is %d Bytes\r\n", xPortGetFreeHeapSize());
+#if defined(CONFIG_DEMO_LOWPOWER) && defined(CONFIG_WIFI_TWT_REQ)
+            lp_twt_on_got_ip();
+#endif
             break;
         case CODE_WIFI_ON_DISCONNECT:
             printf("[APP] [EVT] CODE_WIFI_ON_DISCONNECT\r\n");
@@ -905,6 +914,9 @@ static void wifi_event_handler(const ipro_event_t *event, void *user_data)
             /* An armed tickless standby can never see the host wake command
              * on a dead association — kick it to disarm (no-op if idle). */
             lp_tickless_on_disconnect();
+#endif
+#if defined(CONFIG_DEMO_LOWPOWER) && defined(CONFIG_WIFI_TWT_REQ)
+            lp_twt_on_disconnect();
 #endif
             break;
         case CODE_WIFI_ON_AP_STARTED:
@@ -1040,6 +1052,12 @@ int main(void)
     uart_init(UART0_INDEX, 0);
 
     setup_heap();
+
+#ifdef CONFIG_COMPONENTS_TUYAOPEN_ENABLE
+    /* mbedtls locks before anything (the Wi-Fi supplicant) uses mbedtls;
+     * after setup_heap() because creating a mutex allocates */
+    tkl_ipro_init();
+#endif
 
     /* SEC engine bring-up (TRNG today). TRNG feeds wpa_supplicant
      * os_get_random (WPA2 SNonce, SAE commit scalar); without it every

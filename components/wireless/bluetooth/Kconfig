@@ -2219,4 +2219,5 @@ menu "GATT Services"
         help
           Enable throughput testing service.
 
+
 endmenu

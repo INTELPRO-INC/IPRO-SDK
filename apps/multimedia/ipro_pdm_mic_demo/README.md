@@ -51,6 +51,66 @@ Output binary: `build/build_out/ipro_pdm_mic_demo_IPRO7.bin`
 
 The 7.68 MB recording ring and 5 KB stream ring are allocated from PSRAM heap at runtime. Logical recordings longer than 240 s wrap; `GET_AUDIO` then returns the last 240 s.
 
+## Flash the Firmware and the Speaker-ID Model
+
+`src/spk_ai.c` adds on-device speaker ID (`spk_live_enroll`, `spk_live_id`,
+`spk_live_verify`, `spk_live_diarize`, `spk_monitor`). Its model is **not** part
+of the firmware image: at boot the firmware reads `mbv2.inm` from the `mfg`
+flash partition, so the model is flashed once, separately. Without it the app
+still runs; only the `spk_*` commands answer `engine not ready`.
+
+| File | Where | Size |
+|------|-------|------|
+| `mbv2.inm` | `apps/platform/ipro7_demo/demo/ai/ai_model/mbv2.inm` | 1,032,080 bytes |
+| Partition table | `apps/multimedia/ipro_pdm_mic_demo/partition_cfg_2M_spk.toml` | FW 980 KB, `mfg` 1 MB |
+
+Use the partition table in this directory. It needs 2 MB flash: the default
+`.config` (the same as `config_evb`). The `mfg` partition of IntelProCube's
+stock `partition_cfg_2M.toml` is 824 KB, too small for the model plus its 4 KB
+partition header. The 1 MB EVK build (`config_evk`) has no room for the model.
+Its partitions are the same as those of
+`apps/ai/ipro_speaker_recog/partition_cfg_2M_meeting.toml`.
+
+Pass `--skip-ota --pt partition_cfg_2M_spk.toml` on **every** flash, including
+firmware-only flashes. Without `--pt` the tool writes its default table and the
+firmware no longer finds the model. The table has no room for an OTA copy of
+the firmware, hence `--skip-ota`. The tool's `--mfg` option writes the model
+behind the 4 KB header the firmware expects. For `--chip-variant` and download
+mode see the SDK README.
+
+```bash
+# First time: partition table + firmware + model
+<IntelProCube dir>/ipro_iot_tool_macos --chipname ipro7 --chip-variant IPRO7 \
+    --port /dev/cu.usbserial-XXXX --baudrate 2000000 --skip-ota \
+    --pt apps/multimedia/ipro_pdm_mic_demo/partition_cfg_2M_spk.toml \
+    --firmware apps/multimedia/ipro_pdm_mic_demo/build/build_out/ipro_pdm_mic_demo_IPRO7.bin \
+    --mfg apps/platform/ipro7_demo/demo/ai/ai_model/mbv2.inm
+
+# Firmware only (model already in mfg)
+<IntelProCube dir>/ipro_iot_tool_macos --chipname ipro7 --chip-variant IPRO7 \
+    --port /dev/cu.usbserial-XXXX --baudrate 2000000 --skip-ota \
+    --pt apps/multimedia/ipro_pdm_mic_demo/partition_cfg_2M_spk.toml \
+    --firmware apps/multimedia/ipro_pdm_mic_demo/build/build_out/ipro_pdm_mic_demo_IPRO7.bin
+```
+
+The tool exits 0 even when flashing fails; check its output for
+`[All Success]`, then reset the board. In the IntelProCube GUI, choose this
+file with **Browse** next to **partition table**, then tick **firmware** and
+**mfg** (set the file dialog's filter to **All files** to see `mbv2.inm`).
+
+A board with the model in place logs (tag `SPK_AI`):
+
+```
+model in 'mfg': base=0xf8000 size=1032080
+speaker-ID ready (threshold 0.42)
+```
+
+| Message | Cause |
+|---------|-------|
+| `partition 'mfg' not found` | The board's partition table has no `mfg` entry. Re-flash with `--pt partition_cfg_2M_spk.toml`. |
+| `bad model size ... — is mbv2.inm flashed to 'mfg'?` | `mfg` holds no valid model: nothing was flashed there, or it was cut short by a table whose `mfg` is too small. Flash `mbv2.inm` with the table above. |
+| `speaker-ID engine not ready (flash mbv2.inm to 'mfg' partition)` | Printed after either of the above; the rest of the app works. |
+
 ## Shell Commands
 
 All commands are available over the serial console (921600 baud).
@@ -285,6 +345,9 @@ app/src/main/java/com/ipro/micdemo/
 | `src/main.c` | PDM capture, recording/streaming API, shell commands |
 | `src/ble_audio.c` | BLE NUS service, command protocol, LC3 encoding, audio transfer |
 | `src/ble_audio.h` | Public API and protocol constants |
+| `src/spk_ai.c` | On-device speaker ID; loads `mbv2.inm` from the `mfg` partition |
+| `src/uac_mic.c` | USB Audio Class microphone (`uac on\|off\|stat`) |
+| `partition_cfg_2M_spk.toml` | 2 MB partition table with a 1 MB `mfg` for the speaker-ID model |
 | `.config` | Kconfig: IPRO7 + PSRAM + FreeRTOS + BLE + LC3 |
 | `CMakeLists.txt` | Build: source files, BLE stack includes, LC3 includes |
 | `Makefile` | Top-level make wrapper |

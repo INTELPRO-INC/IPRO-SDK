@@ -1,8 +1,12 @@
 # IPRO7AI Reef Teach (apps/ai/ipro_reef_teach): partition_cfg_2M.toml with the
-# firmware partition cut to 640 KB (the combined image is ~360 KB) and mfg
-# grown to 1364 KB, room for all three Teach models at once (src/reef_mode.h).
-# PSM, backup, media and factory are where the stock table has them. As in the
-# stock table, FW's second copy (address1) points at mfg: no A/B update.
+# firmware partition at 1024 KB (the combined image with the voiceprint model
+# linked in is ~815 KB) and mfg at 980 KB, room for the image and Sensor Teach
+# models (src/reef_mode.h). PSM, backup, media and factory are where the stock
+# table has them. As in the stock table, FW's second copy (address1) points at
+# mfg: no A/B update.
+# Until 2026-12-01 FW was 640 KB and mfg 1364 KB at 0xA3000, with a voice slot:
+# a board flashed with that table needs this one, and its image and Sensor
+# models deployed again.
 [pt_table]
 #partition table is 4K in size
 address0 = 0x1000
@@ -13,9 +17,9 @@ type = 0
 name = "FW"
 device = 0
 address0 = 0x3000
-size0 = 0xA0000
-address1 = 0xA3000
-size1 = 0x155000
+size0 = 0x100000
+address1 = 0x103000
+size1 = 0xF5000
 # compressed image must set len,normal image can left it to 0
 len = 0
 activeindex = 0
@@ -25,8 +29,8 @@ age = 0
 type = 1
 name = "mfg"
 device = 0
-address0 = 0xA3000
-size0 = 0x155000
+address0 = 0x103000
+size0 = 0xF5000
 address1 = 0
 size1 = 0
 # compressed image must set len,normal image can left it to 0

@@ -186,6 +186,17 @@ config WIFI_MEM_PROFILE_APP
 
 endchoice
 
+config WIFI_TWT_REQ
+    bool "Individual TWT requester (STA)"
+    depends on WIFI6 && IPRO6
+    default n
+    help
+      Builds the macsw TWT code (CFG_TWT=1) and advertises TWT
+      Requester in the association request. The low-power standby
+      sets up an individual TWT agreement when the AP is a TWT
+      Responder and falls back to DTIM otherwise. Sigma-DUT builds
+      keep their own TWT setting.
+
 if WIFI6
 endif
 

@@ -474,20 +474,93 @@ static void ot_radio_rf_warm_restore(void)
 }
 #endif /* CONFIG_IPRO_PM_THREAD */
 
+/*===========================================================================
+ * Full radio recovery (receiver watchdog, ot_rx_watchdog.c)
+ *
+ * A radio that still transmits but receives nothing is re-initialised the
+ * way a boot does it: a full RF calibration (rf_init(1) - it also refreshes
+ * the cached values every later PDS wake restores with rf_init(0)), the MAC
+ * reset below, the 802.15.4 PA setup of otPlatRadioEnable(), and RX back on
+ * if it was on. Requested from any task; runs in the OpenThread task.
+ *===========================================================================*/
+static volatile bool s_radio_recover_pending = false;
+static volatile uint32_t s_radio_recoveries;
+
+/* A transmission, its ACK, a buffered-downlink RX window or an energy scan in
+ * progress: the recovery waits for it to end (defined after the scan state). */
+static bool ot_radio_recovery_busy(void);
+
+void ot_radio_request_recovery(void)
+{
+    s_radio_recover_pending = true;
+    otSysEventSignalPending();
+}
+
+/* End of every radio-task pass: a recovery deferred by a transmission gets
+ * another pass of the OpenThread task as soon as nothing is in flight (the
+ * TX-done event is handled after the drain, in the same pass). Still busy:
+ * the next radio event or timer brings the pass - no spinning. */
+static void ot_radio_recovery_kick(void)
+{
+    if (s_radio_recover_pending && !ot_radio_recovery_busy()) {
+        otSysEventSignalPending();
+    }
+}
+
+uint32_t ot_radio_recovery_count(void)
+{
+    return s_radio_recoveries;
+}
+
+/* Test hook: runs after each recovery (weak, no-op). */
+__attribute__((weak)) void ot_radio_after_recovery_hook(void)
+{
+}
+
 bool ot_radio_drain_pending_reinit(void)
 {
+    bool recover = false;
+    bool rx_was_on = false;
+
 #if defined(CONFIG_IPRO_PM_THREAD)
     if (s_rf_restore_pending) {
         s_rf_restore_pending = false;
         ot_radio_rf_warm_restore();
     }
 #endif
-    if (!s_radio_reinit_pending) {
+    if (s_radio_recover_pending) {
+        if (!s_radio_state.radio_enabled) {
+            /* nothing to recover: otPlatRadioEnable() initialises it anew */
+            s_radio_recover_pending = false;
+        } else if (!ot_radio_recovery_busy()) {
+            /* cleared before the work: a request made meanwhile runs again */
+            s_radio_recover_pending = false;
+            ieee802154_state_t st = IEEE802154_STATE_IDLE;
+            (void)ieee802154_get_state(&st);
+            rx_was_on = (st == IEEE802154_STATE_RX);
+            recover = true;
+        }
+        /* else: in flight - ot_radio_recovery_kick() brings the next pass */
+    }
+    if (!s_radio_reinit_pending && !recover) {
         return false;
     }
     s_radio_reinit_pending = false;
-    ieee802154_hal_keep_rf_on_reset(s_radio_reinit_keep_rf);
+    ieee802154_hal_keep_rf_on_reset(s_radio_reinit_keep_rf && !recover);
     s_radio_reinit_keep_rf = false;
+
+#ifdef CONFIG_IPRO7
+    if (recover) {
+        extern void rf_init(uint32_t force_init);
+
+        rf_init(1); /* full calibration */
+        rf_set_bz_mode(IPRO7_RF_MODE_ZB_ONLY);
+        {
+            int8_t zero_zb_offsets[16] = {0};
+            rf_set_pwr_offset_zb(zero_zb_offsets);
+        }
+    }
+#endif
 
     /* Full HAL reset: lmac154_init (RF PHY, M154 clock, module init,
      * IRQ enable), FPT clear, frame filter, ack event, ECLIC re-register
@@ -506,6 +579,22 @@ bool ot_radio_drain_pending_reinit(void)
      * path, so re-bind the OT-layer event handler. */
     (void)ieee802154_register_callback(ot_ieee802154_event_handler,
                                         s_radio_state.aInstance);
+
+    if (recover) {
+#ifdef CONFIG_IPRO7
+        rf_optimize_by_channel(2405u + 5u * (uint32_t)
+            (s_radio_state.current_channel - OT_RADIO_2P4GHZ_OQPSK_CHANNEL_MIN));
+        (void)rf_set_tx_power_zb((int32_t)s_radio_state.current_tx_power);
+#endif
+        /* the MAC reset turned RX off; OpenThread still expects it on */
+        if (rx_was_on) {
+            (void)ieee802154_receive();
+        }
+        s_radio_recoveries++;
+        IPRO_LOGW(TAG, "radio re-initialised (full RF calibration, MAC reset), rx %s",
+                  rx_was_on ? "on" : "off");
+        ot_radio_after_recovery_hook();
+    }
     return true;
 }
 
@@ -548,6 +637,7 @@ void ot_radioTask(ot_system_event_t trxEvent)
     }
 
     if (!(OT_SYSTEM_EVENT_RADIO_ALL_MASK & trxEvent)) {
+        ot_radio_recovery_kick();
         return;
     }
     
@@ -615,6 +705,7 @@ void ot_radioTask(ot_system_event_t trxEvent)
     } else if (trxEvent & OT_SYSTEM_EVENT_RADIO_RX_NO_BUFF) {
         otPlatRadioReceiveDone(s_radio_state.aInstance, NULL, OT_ERROR_NO_BUFS);
     }
+    ot_radio_recovery_kick();
 }
 
 /* Radio time is otPlatTimeGet() (the mtimer): an RCP host syncs its radio
@@ -1265,6 +1356,12 @@ static bool ot_radio_scanning(void)
 }
 #endif
 
+static bool ot_radio_recovery_busy(void)
+{
+    return s_radio_state.pTxFrame != NULL || sScanState.scanning ||
+           ieee802154_hal_is_tx_pending() || ieee802154_hal_is_rx_pending();
+}
+
 static void energy_scan_timer_callback(TimerHandle_t xTimer)
 {
     (void)xTimer;
@@ -1823,7 +1920,7 @@ extern int EF_Ctrl_Read_CapCode_Opt(uint8_t slot, uint8_t *code, uint8_t reload)
 /* `radio_xtal [capin [capout]]`: RF crystal load-capacitance trim (the
  * carrier frequency): show the live value and the eFuse calibration, or set
  * a new value (runtime only, not stored). IPRO7 has one eFuse capcode, slot
- * 0 (the "xtal" trim, tracker/ipro7#435). */
+ * 0 (the "xtal" trim). */
 static int cmd_radio_xtal(int argc, char **argv)
 {
     uint32_t cfg2 = *(volatile uint32_t *)RADIO_XTAL_CFG2_REG;

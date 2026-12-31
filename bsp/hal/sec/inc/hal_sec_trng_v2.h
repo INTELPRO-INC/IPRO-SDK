@@ -45,6 +45,13 @@ int hal_sec_trng_v2_init(void);
  * the TRNG and is retried once.
  */
 int hal_sec_trng_v2_read(uint8_t *buf, size_t len);
+#ifdef CONFIG_SEC_ENG_HAL_V2_TRNG_ERR_HOOK
+/*
+ * fn is called by hal_sec_trng_v2_read on a failed block, before the
+ * re-instantiate; NULL removes it.
+ */
+void hal_sec_trng_v2_set_err_hook(void (*fn)(void));
+#endif
 
 /* on 0: TRNG off; else on, waiting for the instantiate. */
 int hal_sec_trng_v2_enable(int on);

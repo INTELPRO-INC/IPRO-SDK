@@ -68,4 +68,10 @@ void br_rcp_recovery_hold(void);
 /** Retained consecutive-stop count (0 when none). */
 uint32_t br_rcp_recovery_count(void);
 
+/** OpenThread stopped on an incompatible RCP image (no reboot follows). */
+bool br_rcp_recovery_incompatible(void);
+
+/** A recovery reboot is scheduled; *seconds_left (optional) is rounded up. */
+bool br_rcp_recovery_reboot_pending(uint32_t *seconds_left);
+
 #endif /* BR_RCP_RECOVERY_H */

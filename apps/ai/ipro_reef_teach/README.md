@@ -13,8 +13,9 @@ This is the one Edge AI firmware for the Reef; the source folders above hold
 each tool's code and are built only as part of it. The mode stored in flash
 picks which tool starts at boot, each with its own USB identity, so each
 IPRO AI Studio page finds the board. Switching stores another mode and restarts into it (about 2 s).
-Each tool keeps its model in its own slot, so switching loses none of them:
-deploy all three once and move between them freely.
+The voiceprint model is part of the firmware; the image and Sensor models each
+have their own slot, so switching loses none of them: deploy those two once and
+move between the three tools freely.
 
 ## Switching
 
@@ -35,31 +36,39 @@ make -C apps/ai/ipro_reef_teach
 ```
 
 This firmware needs its own partition table, `partition_reef_teach.toml`: the
-firmware partition is cut to 640 KB (the image is about 360 KB) and mfg grows
-to 1364 KB so all three models fit at once. PSM, backup, media and factory
-stay where the stock table has them.
+firmware partition is 1024 KB (the image is about 815 KB, the voiceprint model
+linked in) and mfg 980 KB, for the image and Sensor models. PSM, backup, media
+and factory stay where the stock table has them.
 
-The voiceprint model is flashed with the firmware, together with the mode to
-start in; the image and Sensor models are deployed from IPRO AI Studio later.
-Build the mfg payload, then flash everything:
+The voiceprint model (`model/model_b.spkb`) is linked into the firmware, so
+flashing the firmware is all the voice mode needs: in IPRO Workbench, **Flash**
+with this partition table; on the command line:
 
 ```bash
-python3 apps/ai/ipro_reef_teach/mfg_payload.py --voice apps/ai/ipro_reef_teach/model/model_b.spkb --mode image \
-    -o reef_teach_mfg.bin
 TOOL=<IntelProCube dir>/ipro_iot_tool_macos
 $TOOL --chipname ipro7 --chip-variant IPRO7AI --port <download UART> --baudrate 921600 \
     --skip-ota --pt apps/ai/ipro_reef_teach/partition_reef_teach.toml \
-    --firmware apps/ai/ipro_reef_teach/build/build_out/ipro_reef_teach_IPRO7.bin \
-    --mfg reef_teach_mfg.bin
+    --firmware apps/ai/ipro_reef_teach/build/build_out/ipro_reef_teach_IPRO7.bin
 ```
 
-The tool exits 0 even when it fails; look for `[All Success]`. Leave out
-`--mfg` to update only the firmware: the mode and the three models stay.
+The tool exits 0 even when it fails; look for `[All Success]`. The image and
+Sensor models are deployed from IPRO AI Studio later and stay through firmware
+updates. A new board starts in image mode; `mode voice` on the console (or
+Studio's **Switch to …**) changes it. To flash a board that starts in another
+mode, add `--mfg reef_teach_mfg.bin` made by
+`python3 apps/ai/ipro_reef_teach/mfg_payload.py --mode voice -o reef_teach_mfg.bin`.
+
+Until 2026-12-01 the voiceprint model had a slot in mfg and the table was
+FW 640 KB / mfg 1364 KB. A board flashed then needs the new table (a plain
+firmware flash writes it) and its image and Sensor models deployed again; the
+voiceprint model can no longer be replaced over USB (`TDEP` and `DEL` on the
+voice protocol answer `ERR builtin`, `CAPS` reports `room=0`).
 
 At boot the console shows the mode:
 
 ```
 RTCH:   mode: voice (`mode <image|voice|sensor>` to switch)
+SPKM: model linked into the firmware, 437200 B, CRC db073b9e
 SPKM: model 'b3-e12': 437200 B, trunk 16/16 layers on the NPU, ...
 RTCH: voice ready - shell `spk`, IPRO AI Studio Audio page over USB-C
 ```
@@ -70,22 +79,22 @@ RTCH: voice ready - shell `spk`, IPRO AI Studio Audio page over USB-C
 |---|---|---|
 | 0x000000 | 4 KB | the partition header |
 | 0x001000 | 4 KB | the mode: `"RTMD"`, mode, ~mode (blank: image) |
-| 0x002000 | 448 KB | voiceprint model (`model_b.spkb`, b3: 437 KB) |
-| 0x072000 | 512 KB | image model (`.inm` + labels; MobileNetV2 0.35 is 461 KB) |
-| 0x0F2000 | 256 KB | Sensor model (`.inm` + SNS1; the large size is 191 KB) |
-| 0x132000 | 140 KB | free |
+| 0x002000 | 512 KB | image model (`.inm` + labels; MobileNetV2 0.35 is 461 KB) |
+| 0x082000 | 256 KB | Sensor model (`.inm` + SNS1; the large size is 191 KB) |
+| 0x0C2000 | 204 KB | free |
 
-`src/reef_mode.h` has the map and `CMakeLists.txt` passes it to the three
-tools' sources (`VOICE_MFG_*`, `TEACH_MFG_*`, `SENSOR_MFG_*`).
+`src/reef_mode.h` has the map and `CMakeLists.txt` passes it to the tools'
+sources (`TEACH_MFG_*`, `SENSOR_MFG_*`).
 
 Each slot ends with a 4 KB record of the model store (`components/ai/store`):
 a deploy is committed only after it has been written and read back, so a
 reset during one leaves the slot's model either complete or reported missing
 (`install interrupted`), never half written. A slot's room is its size less
-that sector: voice 444 KB, image 508 KB, Sensor 252 KB. `mfg_payload.py`
-writes the voice model's record too, so a model flashed with `--mfg` is found
-CRC-checked (`SPKM: store: install #1, CRC … checked`). Models deployed by
-the V1.1 firmware are still found (`V1.1 payload, no record`).
+that sector: image 508 KB, Sensor 252 KB.
+
+The voiceprint model is in the firmware's read-only data (`voice/spk_blob.S`,
+`REEF_VOICE_BUILTIN`); `voice/spk_model.c` checks its CRC at start
+(`SPKM: model linked into the firmware, 437200 B, CRC db073b9e`).
 
 ## How it is put together
 
@@ -118,7 +127,7 @@ the V1.1 firmware are still found (`V1.1 payload, no record`).
 
 | | |
 |---|---|
-| firmware image | 364 KB (397 KB in 2.0.0-rc2, with the NPU timeout and the watchdog) |
+| firmware image | 364 KB (397 KB in 2.0.0-rc2, with the NPU timeout and the watchdog; 835,096 B since 2026-12-01 with the voiceprint model linked in, built, not run on a board) |
 | switching, `APP`/`TAPP` to the new mode's port on USB | 1.4–2.8 s |
 | all three models deployed (image MobileNetV2 461 KB, voice 437 KB, Sensor large 191 KB), cycled through every mode | each still loaded in its own mode |
 | Sensor mode, `sim_vib` four states taught, large model | front end equal to Studio's, NPU within one step, 94 / 94 live |

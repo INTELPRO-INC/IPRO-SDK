@@ -72,7 +72,7 @@
 #define PDM_RATE_TOL_HZ       80u        /* 0.5 %: a lost 128 ms block in 25 s */
 
 typedef enum { JOB_NONE = 0, JOB_TONE, JOB_RECORD, JOB_PLAY, JOB_LOOP, JOB_SDREC, JOB_USBMIC,
-               JOB_USBHOST } job_t;
+               JOB_USBHOST, JOB_USBSPK } job_t;
 
 typedef struct {
     job_t         job;
@@ -130,13 +130,17 @@ static void route_apply(audio_route_t route)
  * Output sink
  * -------------------------------------------------------------------------*/
 
-static audio_output_t *sink_open(uint32_t rate, audio_route_t route)
+/* ring_n / ring_ms: DAC ring segments and their length, 0 = backend default */
+static audio_output_t *sink_open_ring(uint32_t rate, audio_route_t route,
+                                      uint32_t ring_n, uint32_t ring_ms)
 {
     audio_output_cfg_t cfg = {
         .type             = AUDIO_OUTPUT_DAC,
         .mode             = AUDIO_OUTPUT_MODE_STREAMING,
         .sample_rate      = rate,
         .channels         = 1,
+        .ring_buf_count   = (uint8_t)ring_n,
+        .ring_buf_ms      = (uint16_t)ring_ms,
         .dac_spk_gpio     = BOARD_SPK_EN_PIN,
         .dac_spk_en_active = BOARD_SPK_EN_ACTIVE ? 1 : -1,
     };
@@ -154,6 +158,11 @@ static audio_output_t *sink_open(uint32_t rate, audio_route_t route)
     /* start() switched the amplifier on; the route decides whether it stays. */
     route_apply(route);
     return out;
+}
+
+static audio_output_t *sink_open(uint32_t rate, audio_route_t route)
+{
+    return sink_open_ring(rate, route, 0, 0);
 }
 
 static void sink_close(audio_output_t *out)
@@ -781,12 +790,304 @@ static void do_usbhost(const job_args_t *a)
               (unsigned)s_usb_stats.samples, (unsigned)s_usb_stats.lows);
 }
 
+/* ---------------------------------------------------------------------------
+ * `spk usb`: the board as a 48 kHz stereo USB speaker for the host's music
+ *
+ * USB interrupt: stereo -> mono -> stream buffer (host clock, 48 per ms).
+ * This task:     63-tap low-pass at 48 kHz (the ASRC's interpolation filter
+ *                sits near the input Nyquist, so 16-24 kHz would fold back)
+ *                -> audio_asrc 48 -> 32 kHz, trimmed by the FIFO level so the
+ *                DAC's crystal and the host's frame clock may differ
+ *                -> host volume / mute -> DAC at its native 32 kHz.
+ * While the host sends nothing the DAC gets silence: its ring is cyclic and
+ * would otherwise replay the last segments as a buzz.
+ * -------------------------------------------------------------------------*/
+
+#include "usbd_audio.h"
+
+#define USBSPK_RATE_HZ     48000u
+#define USBSPK_DAC_HZ      32000u     /* DAC native: its own resampler is skipped */
+#define USBSPK_IN_MHZ      48000000u
+#define USBSPK_OUT_MHZ     32000000u
+#define USBSPK_OUT_EP      0x02       /* AUDIO_OUT_EP in audio_output_uac.c */
+#define USBSPK_BLOCK       480u       /* 10 ms of 48 kHz mono per pass */
+#define USBSPK_FIFO_BYTES  (USBSPK_RATE_HZ / 1000u * 250u * sizeof(int16_t))   /* 250 ms */
+/* The DAC ring must never run dry: the DMA keeps cycling, and once it has
+ * caught the writer it replays old segments in between new ones for as long
+ * as the writer only keeps pace (heard as choppy audio after a pause). So the
+ * ring is kept full - silence while the host is quiet, writes block on it -
+ * and the margin for clock drift and USB jitter sits in the FIFO in front.
+ * The controller holds the sum, counted at 48 kHz: full ring + 20 ms FIFO. */
+#define USBSPK_TARGET      4032       /* 64 ms ring + 20 ms FIFO */
+#define USBSPK_PRIME       1440       /* 30 ms in the FIFO before playback starts */
+#define USBSPK_MAX_PPM     1000
+#define USBSPK_STARVE_MS   40u        /* nothing for this long: the host paused */
+#define USBSPK_SILENCE     320u       /* 10 ms at 32 kHz, written while idle */
+#define USBSPK_DAC_RING_N  4u         /* 4 x 16 ms = 64 ms of latency in the ring */
+#define USBSPK_DAC_RING_MS 16u
+#define USBSPK_PKT_FRAMES  64u        /* > 48 frames per 1 ms packet */
+#define USBSPK_AA_TAPS     63u
+#define USBSPK_VOL_MIN_DB  37         /* the class driver's GET_MIN */
+#define USBSPK_VOL_ZERO    128        /* CherryUSB UAC1 volume encoding: dB + 128 */
+
+/* Kaiser (beta 7) windowed sinc, 14.5 kHz at 48 kHz, Q15, unity DC gain:
+ * flat to 13 kHz, -47 dB at 16 kHz, <= -69 dB from 16.5 kHz up. */
+static const int16_t s_aa_coef[USBSPK_AA_TAPS] = {
+    2, 2, -7, 3, 13, -18, -10, 42, -18, -57, 76, 30, -143, 67, 161, -224,
+    -61, 369, -196, -372, 559, 96, -860, 524, 831, -1421, -125, 2386, -1874, -3132, 9843, 19796,
+    9843, -3132, -1874, 2386, -125, -1421, 831, 524, -860, 96, 559, -372, -196, 369, -61, -224,
+    161, 67, -143, 30, 76, -57, -18, 42, -10, -18, 13, 3, -7, 2, 2,
+};
+
+/* 10^(-dB/20) in Q15 for 0..37 dB of host attenuation */
+static const int16_t s_vol_q15[USBSPK_VOL_MIN_DB + 1] = {
+    32767, 29205, 26029, 23198, 20675, 18427, 16423, 14637, 13045, 11627, 10362, 9235, 8231,
+    7336, 6538, 5827, 5193, 4629, 4125, 3677, 3277, 2920, 2603, 2320, 2068, 1843, 1642, 1464,
+    1305, 1163, 1036, 924, 823, 734, 654, 583, 519, 463,
+};
+
+static StreamBufferHandle_t s_spk_sb;
+static int16_t  s_spk_in[USBSPK_BLOCK];
+static int16_t  s_spk_flt[USBSPK_BLOCK];
+static int16_t  s_spk_out[USBSPK_BLOCK * 2u / 3u + 16u];
+static int16_t  s_aa_hist[USBSPK_AA_TAPS - 1u + USBSPK_BLOCK];
+static volatile uint8_t s_spk_vol = USBSPK_VOL_ZERO;
+static volatile bool    s_spk_mute;
+static uint32_t         s_spk_dac_written;   /* every sample handed to the DAC, silence included */
+static int32_t          s_spk_dac_deficit;   /* DAC time that passed with nothing new to play */
+
+static void usbspk_dac_write(audio_output_t *dac, const int16_t *pcm, uint32_t n)
+{
+    audio_output_write(dac, pcm, n);
+    s_spk_dac_written += n;
+}
+
+/* Samples given to the DAC and not yet played, at 32 kHz. The DMA never stops:
+ * when it runs ahead of the writer it replays old data (a stale segment), and
+ * that time is gone, not owed - the queue is empty then, never negative. */
+static int32_t usbspk_dac_queued(audio_output_t *dac)
+{
+    int32_t q = (int32_t)(s_spk_dac_written - audio_output_consumed(dac)) + s_spk_dac_deficit;
+
+    if (q < 0) {
+        s_spk_dac_deficit -= q;
+        q = 0;
+    }
+    return q;
+}
+
+/* CherryUSB feature-unit hooks (weak in usbd_audio.c). Only the speaker's unit
+ * (endpoint 0x02) is acted on; the microphone's reads back 0 dB, unmuted. */
+void usbd_audio_set_volume(uint8_t ep, uint8_t ch, int volume)
+{
+    (void)ch;
+    if (ep != USBSPK_OUT_EP) {
+        return;
+    }
+    if (volume > USBSPK_VOL_ZERO) {
+        volume = USBSPK_VOL_ZERO;
+    }
+    /* 0 = the host's -inf (silence); otherwise no quieter than GET_MIN */
+    if (volume > 0 && volume < USBSPK_VOL_ZERO - USBSPK_VOL_MIN_DB) {
+        volume = USBSPK_VOL_ZERO - USBSPK_VOL_MIN_DB;
+    }
+    s_spk_vol = (uint8_t)(volume < 0 ? 0 : volume);
+}
+
+int usbd_audio_get_volume(uint8_t ep, uint8_t ch)
+{
+    (void)ch;
+    return (ep == USBSPK_OUT_EP) ? s_spk_vol : USBSPK_VOL_ZERO;
+}
+
+void usbd_audio_set_mute(uint8_t ep, uint8_t ch, bool mute)
+{
+    (void)ch;
+    if (ep == USBSPK_OUT_EP) {
+        s_spk_mute = mute;
+    }
+}
+
+bool usbd_audio_get_mute(uint8_t ep, uint8_t ch)
+{
+    (void)ch;
+    return (ep == USBSPK_OUT_EP) ? s_spk_mute : false;
+}
+
+/* USB interrupt, once per 1 ms packet: L/R average into the FIFO. */
+static void usbspk_rx(const int16_t *pcm, uint32_t frames, void *ctx)
+{
+    static int16_t mono[USBSPK_PKT_FRAMES];
+    BaseType_t woken = pdFALSE;
+    uint32_t n = (frames > USBSPK_PKT_FRAMES) ? USBSPK_PKT_FRAMES : frames;
+
+    (void)ctx;
+    for (uint32_t i = 0; i < n; i++) {
+        mono[i] = (int16_t)(((int32_t)pcm[2u * i] + (int32_t)pcm[2u * i + 1u]) >> 1);
+    }
+    size_t bytes = n * sizeof(int16_t);
+    size_t sent = xStreamBufferSendFromISR(s_spk_sb, mono, bytes, &woken);
+
+    s_usb_stats.rx += n;
+    if (sent < bytes) {
+        s_usb_stats.rx_drop += (uint32_t)((bytes - sent) / sizeof(int16_t));
+    }
+    portYIELD_FROM_ISR(woken);
+}
+
+/* Symmetric FIR, history kept across blocks; 64-bit sums (the taps' absolute
+ * sum times full scale does not fit 32 bits). */
+static void usbspk_lowpass(const int16_t *in, int16_t *out, uint32_t n)
+{
+    const uint32_t keep = USBSPK_AA_TAPS - 1u;
+
+    memcpy(&s_aa_hist[keep], in, n * sizeof(int16_t));
+    for (uint32_t i = 0; i < n; i++) {
+        const int16_t *x = &s_aa_hist[i];
+        int64_t acc = (int64_t)s_aa_coef[keep / 2u] * x[keep / 2u];
+        for (uint32_t k = 0; k < keep / 2u; k++) {
+            acc += (int64_t)s_aa_coef[k] * ((int32_t)x[k] + (int32_t)x[keep - k]);
+        }
+        acc >>= 15;
+        out[i] = (int16_t)(acc > 32767 ? 32767 : (acc < -32768 ? -32768 : acc));
+    }
+    memmove(s_aa_hist, &s_aa_hist[n], keep * sizeof(int16_t));
+}
+
+/* Host volume and mute, then the route's cap. */
+static int32_t usbspk_gain_q15(uint32_t max_pct)
+{
+    if (s_spk_mute) {
+        return 0;
+    }
+    int32_t att = USBSPK_VOL_ZERO - (int32_t)s_spk_vol;
+    if (att > USBSPK_VOL_MIN_DB) {
+        return 0;                                /* -inf */
+    }
+    att = (att < 0) ? 0 : att;
+    return (int32_t)s_vol_q15[att] * (int32_t)max_pct / 100;
+}
+
+/* One block: low-pass, resample, scale, play. */
+static void usbspk_play(audio_output_t *dac, uint32_t n, int32_t gain_q15)
+{
+    uint32_t pos = 0;
+
+    usbspk_lowpass(s_spk_in, s_spk_flt, n);
+    while (pos < n) {
+        uint32_t used = 0;
+        uint32_t m = audio_asrc_process(&s_usb_asrc, &s_spk_flt[pos], n - pos, s_spk_out,
+                                        sizeof(s_spk_out) / sizeof(s_spk_out[0]), &used);
+        for (uint32_t i = 0; i < m; i++) {
+            s_spk_out[i] = (int16_t)(((int32_t)s_spk_out[i] * gain_q15) >> 15);
+        }
+        if (m) {
+            usbspk_dac_write(dac, s_spk_out, m);
+            s_usb_stats.samples += m;
+        }
+        if (used == 0 && m == 0) {
+            break;
+        }
+        pos += used;
+    }
+}
+
+static void do_usbspk(const job_args_t *a)
+{
+    static const int16_t silence[USBSPK_SILENCE];
+    audio_output_cfg_t ucfg = {
+        .type        = AUDIO_OUTPUT_UAC,
+        .mode        = AUDIO_OUTPUT_MODE_STREAMING,
+        .sample_rate = USBSPK_RATE_HZ,
+        .channels    = 2,
+        .uac_rx_hook = usbspk_rx,
+    };
+    audio_output_t *usb;
+    audio_output_t *dac;
+    bool playing = false;
+
+    if (!s_spk_sb) {
+        s_spk_sb = xStreamBufferCreate(USBSPK_FIFO_BYTES, USBSPK_BLOCK * sizeof(int16_t));
+        if (!s_spk_sb) {
+            IPRO_LOGE(LOG_TAG, "usb spk: stream buffer alloc failed");
+            return;
+        }
+    }
+    xStreamBufferReset(s_spk_sb);
+    memset(&s_usb_stats, 0, sizeof(s_usb_stats));
+    s_spk_dac_written = 0;
+    s_spk_dac_deficit = 0;
+    audio_asrc_init(&s_usb_asrc, USBSPK_IN_MHZ, USBSPK_OUT_MHZ);
+    audio_asrc_ctl_init(&s_usb_ctl, USBSPK_TARGET, USBSPK_MAX_PPM);
+
+    dac = sink_open_ring(USBSPK_DAC_HZ, a->route, USBSPK_DAC_RING_N, USBSPK_DAC_RING_MS);
+    if (!dac) {
+        return;
+    }
+    usb = audio_output_create(&ucfg);
+    if (!usb) {
+        IPRO_LOGE(LOG_TAG, "usb spk: UAC sink create failed");
+        sink_close(dac);
+        return;
+    }
+    if (audio_output_start(usb) != 0) {
+        audio_output_destroy(usb);
+        sink_close(dac);
+        return;
+    }
+    rgb_led_set(0, 40, 0);                       /* green: the board is a USB speaker */
+    while (!s_stop_req) {
+        s_usb_stats.dac_written = s_spk_dac_written;
+        s_usb_stats.dac_played  = audio_output_consumed(dac);
+        s_usb_stats.dac_stale   = audio_output_dac_stale_segments(dac);
+        if (!playing) {
+            if (xStreamBufferBytesAvailable(s_spk_sb) >= USBSPK_PRIME * sizeof(int16_t)) {
+                audio_asrc_reset(&s_usb_asrc);
+                memset(s_aa_hist, 0, sizeof(s_aa_hist));
+                s_usb_stats.opens++;
+                playing = true;
+                continue;
+            }
+            usbspk_dac_write(dac, silence, USBSPK_SILENCE);   /* blocks once the ring is full */
+            continue;
+        }
+        size_t got = xStreamBufferReceive(s_spk_sb, s_spk_in, sizeof(s_spk_in),
+                                          pdMS_TO_TICKS(USBSPK_STARVE_MS));
+        if (got == 0) {                          /* host paused: back to silence, re-prime */
+            s_usb_stats.lows++;
+            playing = false;
+            continue;
+        }
+        int32_t level = (int32_t)(xStreamBufferBytesAvailable(s_spk_sb) / sizeof(int16_t)) +
+                        (int32_t)audio_asrc_pending(&s_usb_asrc) +
+                        usbspk_dac_queued(dac) * 3 / 2;
+        s_usb_stats.level = level;
+        s_usb_stats.trim_x100 = audio_asrc_ctl_update(&s_usb_ctl, level);
+        audio_asrc_trim_ppm_x100(&s_usb_asrc, s_usb_stats.trim_x100);
+        s_usb_stats.vol_db = (int32_t)s_spk_vol - USBSPK_VOL_ZERO;
+        s_usb_stats.mute = s_spk_mute;
+        usbspk_play(dac, (uint32_t)(got / sizeof(int16_t)), usbspk_gain_q15(a->amp_pct));
+    }
+    audio_output_stop(usb);
+    audio_output_destroy(usb);
+    sink_close(dac);
+    rgb_led_off();
+    IPRO_LOGI(LOG_TAG, "usb spk: off (%u starts, %u samples in, %u dropped, %u to the DAC, %u pauses)",
+              (unsigned)s_usb_stats.opens, (unsigned)s_usb_stats.rx, (unsigned)s_usb_stats.rx_drop,
+              (unsigned)s_usb_stats.samples, (unsigned)s_usb_stats.lows);
+}
+
 #else
 
 static void do_usbmic(const job_args_t *a)
 {
     (void)a;
     IPRO_LOGE(LOG_TAG, "usb: built without CONFIG_CHERRYUSB_DEVICE_AUDIO");
+}
+
+static void do_usbspk(const job_args_t *a)
+{
+    do_usbmic(a);
 }
 
 void audio_usbmic_stats(audio_usbmic_stats_t *st)
@@ -822,6 +1123,7 @@ static void audio_task(void *arg)
         case JOB_SDREC:  do_sdrec(&s_args);  break;
         case JOB_USBMIC: do_usbmic(&s_args); break;
         case JOB_USBHOST: do_usbhost(&s_args); break;
+        case JOB_USBSPK: do_usbspk(&s_args); break;
         default: break;
         }
         if (captures_aux) {
@@ -920,6 +1222,15 @@ int audio_usbhost(void)
     return job_submit(&a);
 }
 
+int audio_usbspk(audio_route_t route, uint32_t max_pct)
+{
+    if (max_pct == 0 || max_pct > 100) {
+        return -1;
+    }
+    job_args_t a = { .job = JOB_USBSPK, .route = route, .amp_pct = max_pct };
+    return job_submit(&a);
+}
+
 int audio_play(audio_route_t route)
 {
     job_args_t a = { .job = JOB_PLAY, .route = route };
@@ -958,6 +1269,7 @@ const char *audio_job_name(void)
     case JOB_SDREC:  return "sdrec";
     case JOB_USBMIC: return "usb";
     case JOB_USBHOST: return "usbhost";
+    case JOB_USBSPK: return "usbspk";
     default:         return "idle";
     }
 }

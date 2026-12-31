@@ -61,6 +61,40 @@ int br_wifi_boot_status_get(struct br_wifi_boot_status *status)
     return 0;
 }
 
+/* Supplicant state (wpa_states) from which a join is under way. */
+#define RAW_STATE_AUTHENTICATING 4
+/* Two missed scans: the supplicant rescans every 10 s on a BR (scan_interval),
+ * a scan takes up to about 2.5 s, so 13 s after the first miss the second has
+ * ended too. The supplicant stays in SCANNING between scans. */
+#define AP_ABSENT_CONFIRM_MS 13000u
+
+bool br_wifi_boot_ap_absent(void)
+{
+    /* Status 12 is set by the first missed scan and kept through the rescans,
+     * so it alone does not mean the AP is gone: a slow AP may show up in the
+     * next scan. Absent means: still not found 13 s after the first miss, with
+     * no join attempt seen meanwhile. The next scan is then about 8 s away, and
+     * a Host started now is up long before any handshake could begin. Called
+     * from the BLE worker only (the tracking below is not shared). */
+    static TickType_t firstMiss;
+    static bool missing, joined;
+    const int raw = wifi_mgmr_sta_state_get_ext();
+    taskENTER_CRITICAL();
+    const bool restoring = sBootStatus.phase == BR_WIFI_BOOT_RESTORING;
+    const uint16_t status = wifiMgmr.wifi_mgmr_stat_info.status_code;
+    const uint16_t reason = wifiMgmr.wifi_mgmr_stat_info.reason_code;
+    taskEXIT_CRITICAL();
+    /* Any other status restarts the count: at worst the Host keeps the 30 s cap. */
+    if (!restoring || status != WLAN_FW_SCAN_NO_BSSID_AND_CHANNEL || (reason != 0 && reason != 0xFFFF)) {
+        missing = joined = false;
+        return false;
+    }
+    if (!missing) { missing = true; joined = false; firstMiss = xTaskGetTickCount(); }
+    if (raw >= RAW_STATE_AUTHENTICATING) joined = true; /* The AP is there after all. */
+    return !joined && raw < RAW_STATE_AUTHENTICATING &&
+           xTaskGetTickCount() - firstMiss >= pdMS_TO_TICKS(AP_ABSENT_CONFIRM_MS);
+}
+
 static void restore_complete(void *context, int vif, uint32_t result)
 {
     (void)context;

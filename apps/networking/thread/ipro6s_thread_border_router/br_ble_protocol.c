@@ -94,14 +94,18 @@ bool br_lan_opcode_allowed(uint8_t opcode)
 {
     switch (opcode) {
     case BR_BLE_STATUS:
-    case BR_BLE_WIFI_SCAN:
-    case BR_BLE_WIFI_CONFIGURE:
+    case BR_BLE_WIFI_CONFIGURE: /* Revision 1 accepted it on LAN; old and new apps still send it there. */
     case BR_BLE_THREAD_DATASET_READ:
     case BR_BLE_THREAD_DATASET_WRITE:
     case BR_BLE_REBOOT:
     case BR_BLE_FACTORY_RESET:
+    case BR_BLE_GET_INFO:
+    case BR_BLE_SETUP_STATE:
+    case BR_BLE_REKEY_OPEN:
         return true;
     default:
         return false;
     }
 }
+
+bool br_ble_opcode_allowed(uint8_t opcode) { return opcode != BR_BLE_REKEY_OPEN; }

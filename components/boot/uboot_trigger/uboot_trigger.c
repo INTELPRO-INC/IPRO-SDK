@@ -61,6 +61,11 @@ void uboot_trigger_note_dtr(bool dtr)
     }
 }
 
+bool uboot_trigger_dtr(void)
+{
+    return s_prev_dtr;
+}
+
 void uboot_trigger_force(void)
 {
     *(volatile uint32_t *)HBN_RSV3_ADDR = USB_DL_MAGIC_INF;

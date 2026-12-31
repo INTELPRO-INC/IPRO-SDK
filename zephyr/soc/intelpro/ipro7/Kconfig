@@ -86,7 +86,7 @@ config IPRO7_DCACHE
 	bool "Enable the L1 data cache"
 	default y
 	help
-	  Enable the Nuclei L1 D-cache at early init (same as the SDK unless
+	  Enable the L1 D-cache at early init (same as the SDK unless
 	  it is built with CONFIG_DCACHE_DISABLE). DMA buffers must then be
 	  flushed/invalidated or placed in the non-cacheable alias.
 

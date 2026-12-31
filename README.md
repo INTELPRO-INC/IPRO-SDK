@@ -114,13 +114,13 @@ from `<ICUBE>`, because it reads its chip files from `chips/`.
 
 ### 3. Get the SDK
 
-Download `IPRO-SDK-V2.4.1.tar.gz` from the release page, compare its checksum
+Download `IPRO-SDK-V2.4.2.tar.gz` from the release page, compare its checksum
 with the one published there, and unpack it:
 
 ```bash
-shasum -a 256 IPRO-SDK-V2.4.1.tar.gz      # Linux: sha256sum
-tar xzf IPRO-SDK-V2.4.1.tar.gz
-cd IPRO-SDK-V2.4.1
+shasum -a 256 IPRO-SDK-V2.4.2.tar.gz      # Linux: sha256sum
+tar xzf IPRO-SDK-V2.4.2.tar.gz
+cd IPRO-SDK-V2.4.2
 cat VERSION.txt
 ```
 
@@ -266,22 +266,19 @@ firmware source and `tools/teach_web/`, a browser version of image Teach.
 
 1. **Install IPRO AI Studio** from the IPRO Edge AI package and allow it to
    use the camera.
-2. **Flash the Edge AI firmware once**, with its own partition table and the
-   `mfg` payload (start-up mode + voiceprint model):
+2. **Flash the Edge AI firmware once**, with its own partition table (the
+   voiceprint model is part of the firmware):
 
    ```bash
    make -C apps/ai/ipro_reef_teach
-   python3 apps/ai/ipro_reef_teach/mfg_payload.py \
-       --voice apps/ai/ipro_reef_teach/model/model_b.spkb --mode image -o reef_teach_mfg.bin
    cd <ICUBE>
    ./ipro_iot_tool_macos --chipname ipro7 --chip-variant IPRO7AI --port /dev/cu.usbserial-XXXX \
        --baudrate 921600 --skip-ota --pt <SDK>/apps/ai/ipro_reef_teach/partition_reef_teach.toml \
-       --firmware <SDK>/apps/ai/ipro_reef_teach/build/build_out/ipro_reef_teach_IPRO7.bin \
-       --mfg <SDK>/reef_teach_mfg.bin
+       --firmware <SDK>/apps/ai/ipro_reef_teach/build/build_out/ipro_reef_teach_IPRO7.bin
    ```
 
-   Only `[All Success]` in the output means it worked. To update the
-   firmware later and keep the mode and the models, leave out `--mfg`.
+   Only `[All Success]` in the output means it worked. Later firmware
+   updates keep the mode and the deployed models.
 3. **Connect USB-C to the computer.** After a reset the console (115200)
    shows `RTCH:   mode: image …` and the computer finds **IPRO7 UVC Cam**.
    Studio's pages find the board by its USB device; when the board is in
@@ -535,7 +532,8 @@ dropped); the application's `.config` is left as it is.
 |---|---|---|---|---|
 | `ipro7ai_reef_demo` | `make -C apps/platform/ipro7ai_reef_demo` | out-of-box firmware: a shell command per board block | 115200 | `--pt partition_cfg_2M.toml` |
 | `ipro7ai_reef_demo` + Wi-Fi | `make -C apps/platform/ipro7ai_reef_demo DEFCONFIG=defconfig_wifi_ipro6s` | Wi-Fi through the IPRO6S FIN card, RTSP camera stream at `rtsp://<ip>:8554/av0_0` | 115200 | needs a FIN card running `ipro6_if_wifi` (`defconfig_ipro6_sdio`); JP3 on GPIO |
-| `ipro_reef_teach` | `make -C apps/ai/ipro_reef_teach` | Edge AI firmware: `image`, `voice` and `sensor` Teach tools, driven from IPRO AI Studio | 115200 | own partition table and `mfg` payload, see below |
+| `ipro_reef_teach` | `make -C apps/ai/ipro_reef_teach` | Edge AI firmware: `image`, `voice` and `sensor` Teach tools, driven from IPRO AI Studio | 115200 | own partition table, see below |
+| `ipro_reef_voice_control` | `make -C apps/ai/ipro_reef_voice_control` | Mandarin voice control with no network: wake word, speech recognition and a command model on the board, one C handler per command | 115200 | own partition table `partition_cfg_2M_voice_control.toml`; the full demo with LCD and spoken replies is a ready-made image in `demo_firmware/` |
 | `ipro_ble_remote` | `make -C apps/bluetooth/ble/ipro_ble_remote DEFCONFIG=defconfig_reef` | GATT services (LED, button, UART, image upload) and BLE OTA with A/B images | 115200 | first flash with boot2 and `partition_cfg_2M_remote_ab.toml`, see its README |
 | `ipro_throughput_test` | `make -C apps/bluetooth/ble/ipro_throughput_test DEFCONFIG=defconfig_reef` | BLE throughput between two boards, 2M PHY + DLE | 115200 | - |
 | `ipro_le_audio_headset` | `make -C apps/bluetooth/le_audio/ipro_le_audio_headset DEFCONFIG=defconfig_reef` | LE Audio unicast headset: BAP, CAP, CSIP, VCP, LC3 | 115200 | see its README for the current status |
@@ -596,7 +594,7 @@ Contact INTELPRO for the hardware.
 | `ipro7_sdio_wifi` | IPRO7 EVB | SDIO host for an IPRO6S Wi-Fi radio: lwIP netif `iproeth0`, DHCP, iperf |
 | `ipro_ble_transparent` | IPRO7 EVB | transparent data pipe over BLE with an AT-style interface |
 | `ipro_ble_hid_keyboard` | IPRO7 EVB | HID over GATT keyboard |
-| `ipro_pdm_mic_demo` | IPRO7 EVB, IPRO7AI EVK (`BOARD=evk`) | PDM capture, DAC playback, BLE audio with SMP bonding, PDS31 sleep with bonded reconnect |
+| `ipro_pdm_mic_demo` | IPRO7 EVB, IPRO7AI EVK (`BOARD=evk`), Reef (`BOARD=reef`) | PDM capture, DAC playback, BLE audio with SMP bonding, PDS31 sleep with bonded reconnect |
 | `ipro_speaker_recog` | IPRO7 EVB | speaker recognition on the NPU, model from the `mfg` partition |
 | `ipro_npu_yolo`, `ipro_ai_bench` | IPRO7 EVB | YOLOv8 on the NPU; NPU vs CPU timing |
 | `ipro_tflm_test`, `ipro_tflm_yolo`, `ipro_nmsis_nn_test`, `ipro_tinymaix_demo` | IPRO7 EVB | TensorFlow Lite Micro, NMSIS-NN, TinyMaix |
@@ -931,7 +929,7 @@ crystal trim `CONFIG_IPRO7_XTAL_CAPCODE` to 95 unless the `.config` sets it.
 | USB downloader | `tools/ipro_dl.py` | Flashes a board through boot2's USB downloader (`ipro7ai_sensor_tag_demo`); Python standard library only |
 | OTA component | `components/sys/ipro_ota/` | Package check shared by every transport: OTA over the console UART (`ota_uart`) and the BLE OTA service; see its README |
 | Browser Teach | `tools/teach_web/` | Image Teach in Chrome or Edge for `ipro_reef_teach` (`serve.py`) |
-| Teach payload | `apps/ai/ipro_reef_teach/mfg_payload.py` | Builds the `mfg` payload (mode + voice model) for `ipro_reef_teach` |
+| Teach payload | `apps/ai/ipro_reef_teach/mfg_payload.py` | Builds the optional `mfg` payload (the mode to start in) for `ipro_reef_teach` |
 | Reef BLE OTA | `apps/bluetooth/ble/ipro_ble_remote/tools/` | `make_reef_ota.sh` (OTA image), `reef_ota.py` (push over BLE); `ipro_remote_demo.apk` Android demo |
 | CMake | `tools/cmake/` | Bundled CMake 3.15 (Linux x86-64), for hosts without one |
 | Kconfig dump | `tools/script/parse_kconfig_dynamic.py` | Prints a Kconfig tree as JSON (needs `kconfiglib`). Not used by the build |
@@ -970,4 +968,4 @@ port in this SDK, and using AOSL on devices sold to end users (Powered by AOSL).
 The AOSL core is not part of the SDK; fetch it from
 https://github.com/AgoraIO-Community/aosl as shown above.
 
-**SDK version**: IPRO-SDK-V2.4.1 (2026-11-29)
+**SDK version**: IPRO-SDK-V2.4.2 (2026-12-31)

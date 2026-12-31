@@ -34,7 +34,7 @@ SECTION_FUNC(init, __ipro7_start)
 	la gp, __global_pointer$
 	.option pop
 
-	/* NMI shares the mtvec entry with mcause = 0xFFF (Nuclei MMISC_CTL). */
+	/* NMI shares the mtvec entry with mcause = 0xFFF (MMISC_CTL). */
 	li t0, IPRO7_MMISC_CTL_NMI_CAUSE_FFF
 	csrs IPRO7_CSR_MMISC_CTL, t0
 
@@ -43,7 +43,7 @@ SECTION_FUNC(init, __ipro7_start)
 	csrc IPRO7_CSR_MMISC_CTL, t0
 
 	/*
-	 * The boot ROM runs the Nuclei SDK and leaves mtvt2 (0x7EC) enabled,
+	 * The boot ROM runs the vendor SDK and leaves mtvt2 (0x7EC) enabled,
 	 * pointing non-vectored interrupts at its own irq_entry, and mtvt at
 	 * its vector table. With MTVT2EN set the core ignores mtvec for
 	 * interrupts, so the first timer IRQ would run ROM code against

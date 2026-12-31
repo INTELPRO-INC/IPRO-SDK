@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config INTC_IPRO_ECLIC
-	bool "IPRO7 Nuclei ECLIC (run-time located)"
+	bool "IPRO7 ECLIC (run-time located)"
 	default y
 	depends on DT_HAS_INTELPRO_IPRO_ECLIC_ENABLED
 	select RISCV_SOC_HAS_CUSTOM_IRQ_HANDLING
 	help
-	  Enhanced Core Local Interrupt Controller of the Nuclei N300 core in
+	  Enhanced Core Local Interrupt Controller of the RISC-V core in
 	  the IPRO7. Unlike Zephyr's generic CLIC driver the register base is
 	  not a device-tree constant: the SoC only publishes it through the
 	  MIRGB_INFO CSR at run time (IREGION + 0x20000), exactly as the

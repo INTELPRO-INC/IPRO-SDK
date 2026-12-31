@@ -2,7 +2,7 @@
  * Copyright (c) 2026 INTELPRO
  * SPDX-License-Identifier: Apache-2.0
  *
- * IPRO7 (Nuclei N300) ECLIC driver.
+ * IPRO7 ECLIC driver.
  *
  * Functionally the LEGACY_CLIC_MEMORYMAP_ACCESS path of Zephyr's generic
  * drivers/interrupt_controller/intc_clic.c, with one difference that made a
@@ -127,7 +127,7 @@ static int ipro_eclic_init(void)
 
 	/*
 	 * mnxti returns mtvt | 4*irq (the ECLIC ORs the 4-byte-entry offset
-	 * into the table base, which is why Nuclei asks for a 512-byte aligned
+	 * into the table base, which is why the core asks for a 512-byte aligned
 	 * table with 83 lines). __soc_handle_all_irqs subtracts mtvt again and
 	 * indexes Zephyr's 8-byte _sw_isr_table itself, so the cleanest base is
 	 * 0: the arithmetic is then exact for any table alignment and nothing

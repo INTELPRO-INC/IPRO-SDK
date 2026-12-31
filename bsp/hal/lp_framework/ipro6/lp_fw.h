@@ -550,6 +550,14 @@ typedef struct {
  * chunking is unchanged -- one WFI per LP_FW_POLL_STEP_US, so a WFI that
  * returns immediately degrades to today's spin, never hangs. */
 #define LP_FW_CLK_WFI_WAIT    0x200u
+
+/* Flag bit inside clk_mcu_div, TWT carrier only: whole hops from the
+ * anchor (a non-DTIM catch does not move the next wake to the DTIM),
+ * beacon search after LP_FW_TWT_SEARCH_BCNS without an anchor. */
+#define LP_FW_CLK_TIM_DEFER   0x10000u
+/* Flag bit inside clk_mcu_div, TWT carrier only: a TIM hit for our
+ * AID does not wake the full FW (budget, AP-loss wakes still do). */
+#define LP_FW_CLK_TIM_HOLD    0x20000u
 /* [15:12] run vcore, PLL lock to listen gate (0.6 V + 50 mV/code);
  * 0 = off. Set at cold boot from CONFIG_LP_FW_RUN_VCORE. */
 #define LP_FW_CLK_RUN_VCORE_POS  12u
@@ -961,17 +969,23 @@ typedef struct {
  *    init undervolted)
  * vcore code 6 hung a part on record: CONFIG_LP_AGGRESSIVE only. */
 /* CONFIG_LP_AGGRESSIVE: DCDCLG sel 1, listen vcore 6, XWVC code 4 on
- * the crystal wait, T3T bits 0xC. A written knob still wins. */
+ * the crystal wait, T3T bits 0xC. A written knob still wins.
+ * + CONFIG_LP_DCDC11_WAKE: listen vcore and XWVC 0xA, T3T bits 0xD. */
 #ifdef CONFIG_LP_AGGRESSIVE
 #define LP_FW_DCDCLG                1
+#ifdef CONFIG_LP_DCDC11_WAKE
+#define LP_AGGRESSIVE_T3T_BITS      0x10Du
+#define LP_AGGRESSIVE_XWVC_CODE     0xAu
+#else
 #define LP_AGGRESSIVE_T3T_BITS      0x10Cu
 #define LP_AGGRESSIVE_XWVC_CODE     4u
+#endif
 #endif
 
 #ifndef LP_FW_LISTENGATE
 #define LP_FW_LISTENGATE            1
 #endif
-#ifdef CONFIG_LP_AGGRESSIVE
+#if defined(CONFIG_LP_AGGRESSIVE) && !defined(CONFIG_LP_DCDC11_WAKE)
 #define LP_FW_LISTENGATE_VCORE_CODE 6u
 #else
 #define LP_FW_LISTENGATE_VCORE_CODE 0xAu
@@ -1044,12 +1058,13 @@ typedef struct {
 #define LP_FW_RF_TOP_AON        0x3008F880u
 #define LP_FW_RF_PU_LDO15RF     (1u << 1)
 #define LP_FW_RF_LDO15RF_BYPASS (1u << 27)  /* rf_top_aon: feed RF directly from DCDC (1.5 V) */
-/* LDOEARLY (knob, default off): power PU_LDO15RF at t2 entry (past PLL
- * bring-up, before the RF warm restore) instead of at listen arm, so the
- * LDO ramp + RF settle overlap t2. Bench 2026-09-02: at rx_lead 500 the
- * converged window loses on-time beacons and catches only AP-delayed ones
- * (dly >= ~300 us) -- the listen-arm power-up eats the lead. Same-image A/B
- * knob for the lead-floor proof; costs the LDO for ~t2 (~0.4 ms). */
+/* LDOEARLY (knob, default off; always on with CONFIG_LP_DCDC11_WAKE):
+ * power PU_LDO15RF at t2 entry (past PLL bring-up, before the RF warm
+ * restore) instead of at listen arm, so the LDO ramp + RF settle overlap
+ * t2. Bench 2026-09-02: at rx_lead 500 the converged window loses on-time
+ * beacons and catches only AP-delayed ones (dly >= ~300 us) -- the
+ * listen-arm power-up eats the lead. Same-image A/B knob for the
+ * lead-floor proof; costs the LDO for ~t2 (~0.4 ms). */
 #ifndef LP_FW_LDOEARLY_KNOB_ADDR
 #define LP_FW_LDOEARLY_KNOB_ADDR 0x2104FDCCu  /* retained scratch, magic-gated */
 #endif
@@ -1408,6 +1423,9 @@ static inline void lp_fw_track_learn_wake(volatile iot2lp_para_t *para,
 #define LP_FW_TRACK_PPM_CLAMP      150000   /* |sane| RC32K error, ppm */
 #define LP_FW_TRACK_EXTRA_CLAMP_US 20000    /* max per-beacon TX-delay excess */
 #define LP_FW_TRACK_OFFSET_RISE_US 5        /* max baseline rise per sample */
+#define LP_FW_TRACK_STALE_US     12000000u  /* anchor age: no pair test past it */
+#define LP_FW_TWT_SEARCH_BCNS    100u       /* beacons hopped past the anchor */
+#define LP_FW_TWT_SEARCH_LEAD_US 4096u      /* search window: opens this early */
 #define LP_FW_TRACK_PPM_DELAY_GUARD_US 1000 /* AP contention is not clock drift */
 #define LP_FW_TRACK_POLL_EXTRA_MS  15u      /* converged poll cap beyond lead */
 /* CRM clock stage (PRODUCT path since 2026-08-18): the blob RMWs field
@@ -1906,10 +1924,10 @@ static inline int lp_fw_track_update(volatile iot2lp_para_t *para,
          * samples re-anchor (C1 chain at N=2). Without this C1 needed three,
          * which interleaved slot-1 garbage rarely allowed: 18 frozen cycles
          * on the bench, 2026-09-02. */
-        int stale = trkw && dt_rtc > 12000000ull;
+        int stale = trkw && dt_rtc > LP_FW_TRACK_STALE_US;
         int consistent = !stale &&
                          (dt_tsf >= 50000ull && dt_tsf <= 10000000ull &&
-                          dt_rtc >= 50000ull && dt_rtc <= 12000000ull);
+                          dt_rtc >= 50000ull && dt_rtc <= LP_FW_TRACK_STALE_US);
         uint32_t bound = lp_fw_trkp_bound_ppm(para, dt_tsf);
         int32_t inst = 0;
         if (consistent) {
@@ -2270,8 +2288,8 @@ static inline uint32_t lp_fw_track_next_sleep_gap_us(volatile iot2lp_para_t *par
                                                      uint32_t extra_lead_us,
                                                      int from_carrier)
 {
+    para->trk_armed_extra_us = (uint16_t)LP_FW_TRKW_UNTRACKED;
     if (para->rx_lead_us == 0u || para->last_beacon_stamp_rtc_valid != 1u) {
-        para->trk_armed_extra_us = (uint16_t)LP_FW_TRKW_UNTRACKED;
         return fallback_us;
     }
     uint32_t dtim_n = para->dtim_num ? para->dtim_num : 1u;
@@ -2342,7 +2360,6 @@ static inline uint32_t lp_fw_track_next_sleep_gap_us(volatile iot2lp_para_t *par
         target += period;
     }
     if (k >= 16) {
-        para->trk_armed_extra_us = (uint16_t)LP_FW_TRKW_UNTRACKED;
         return fallback_us;   /* anchor too stale — let the fixed interval ride */
     }
     uint64_t sleep_us = target - lead - now_us;
@@ -2351,7 +2368,6 @@ static inline uint32_t lp_fw_track_next_sleep_gap_us(volatile iot2lp_para_t *par
      * PDS interval that never wakes. A sane tracked sleep is always within
      * ~2 periods. */
     if (sleep_us < 1000u || sleep_us > 2u * period + 100000u) {
-        para->trk_armed_extra_us = (uint16_t)LP_FW_TRKW_UNTRACKED;
         return fallback_us;
     }
     /* Stamp AFTER every bail-out above: a fallback_us return arms a sleep this
@@ -2367,8 +2383,17 @@ static inline uint32_t lp_fw_track_next_sleep_gap_us(volatile iot2lp_para_t *par
         w->armed_wake_rtc_us    = stamp ? stamp : 1u;   /* 0 is the "unset" flag */
         w->armed_by_carrier     = (uint8_t)(from_carrier ? 1u : 0u);
     }
-    para->trk_armed_extra_us = (uint16_t)(applied > 0xFFFEu ? 0xFFFEu : applied);
-    return (uint32_t)sleep_us;
+    /* The lead is at most 54 ms (carrier 50 + acquire 2 + churn 2). */
+    if ((uint32_t)k * dtim_n < LP_FW_TWT_SEARCH_BCNS ||
+        para->continuous_loss_cnt < 2u ||
+        (para->clk_mcu_div & LP_FW_CLK_TIM_DEFER) == 0u) {
+        para->trk_armed_extra_us = (uint16_t)applied;
+        return (uint32_t)sleep_us;
+    }
+    /* TWT, two misses and no anchor for SEARCH_BCNS: UNTRACKED, the wake
+     * polls a full beacon interval. It opens early enough that a beacon
+     * just ahead of the lead is the first one in the window. */
+    return (uint32_t)sleep_us - LP_FW_TWT_SEARCH_LEAD_US;
 }
 
 /* One full DTIM period from the anchor (anchor assumed on DTIM phase). */
@@ -2421,6 +2446,16 @@ static inline int lp_fw_track_converged(const volatile iot2lp_para_t *para)
 static inline int lp_fw_track_shrink_ok(const volatile iot2lp_para_t *para)
 {
     return lp_fw_track_converged(para) && para->continuous_loss_cnt == 0u;
+}
+
+/* A received beacon ends the loss streak. Under TWT (twt != 0) only
+ * one that moved the anchor does: a search ends at the re-anchor. */
+static inline void lp_fw_loss_catch(volatile iot2lp_para_t *para, int anchored,
+                                    uint32_t twt)
+{
+    if (anchored || twt == 0u) {
+        para->continuous_loss_cnt = 0u;
+    }
 }
 
 /* --- Beacon-loss policy (2026-09-06 v2: a miss is normal and must be cheap) --

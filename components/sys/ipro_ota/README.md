@@ -106,6 +106,11 @@ does not fit; it needs 4 MB flash.
   the UART command of this component. `include/ota_service.h` forwards to
   `ipro_ota_ble.h`.
 - `apps/platform/ipro6_demo` (`defconfig_ipro6_lpwifi_ota`): the UART command on IPRO6.
+- `apps/networking/thread/ipro_thread_ble_lp`: the BLE service with
+  `CONFIG_IPRO_BLE_REMOTE_OTA` (off in its `.config`).
+- `apps/bluetooth/ble/ipro_ble_img_capture`, `apps/platform/ipro7_dvk_ble_mm`:
+  the BLE service with `CONFIG_IPRO_OTA_BLE_RAW_IMAGE` (a firmware image in
+  slot B, as their own copy of the service did).
 - `apps/platform/common/ota/ota_zmodem.c`, `ota_usb.c` (UART, USB CDC): the sink.
 - `apps/platform/common/ota/ota_common.[ch]`, `ota_sig.[ch]` are forwarding
   files for applications that still add the old paths to their sources.

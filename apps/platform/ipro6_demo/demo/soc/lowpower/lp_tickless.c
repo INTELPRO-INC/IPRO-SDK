@@ -250,7 +250,7 @@ static const uint32_t s_host_backoff_ms[] = { 5000u, 10000u, 30000u, 60000u, 300
                                         * map fresh so a buffered wake is not
                                         * dropped at L3->L2 (HW root cause of
                                         * the tracked ~50% miss). 30 s was
-                                        * outside every reaper: LAB03 deauths
+                                        * outside every reaper: a test AP deauths
                                         * idle STAs at ~21 s and a Linux
                                         * neigh entry decays reachable->stale
                                         * in ~30 s; 15 s keeps both fresh
@@ -276,7 +276,7 @@ static const uint32_t s_host_backoff_ms[] = { 5000u, 10000u, 30000u, 60000u, 300
  * settle and let lwIP's RTO + a TIM wake carry the retransmit. Default on;
  * `lp kaack 0` restores the fixed windows for a same-image A/B.
  */
-#define TICKLESS_KA_ACK_POLL_MS  10
+#define TICKLESS_KA_ACK_POLL_MS  1
 #define TICKLESS_KA_ACK_BOUND_MS 500
 #define TICKLESS_MIN_PDS_MS     40   /* idle below this: WFI, no PDS round.
                                       * 40 matches the reference SDK's
@@ -436,6 +436,370 @@ static void tickless_ka_advance(TickType_t now)
     if (s_ka_due == 0u)
         s_ka_due = 1u; /* Zero is the disabled sentinel. */
 }
+#ifdef CONFIG_WIFI_TWT_REQ
+#include "lp_twt.h"
+#include "lp_twt_plan.h"
+
+/* TWT schedule. lp_twt hands over the agreement; the idle hook plans
+ * each PDS entry so the full FW wakes on the TBTT of the next SP and the
+ * keepalive goes out inside it. Off: the DTIM schedule as above. */
+#define TL_TWT_SP_EARLY_US      5000u   /* KA window opens before the SP TBTT */
+#define TL_TWT_SP_TAIL_US       20000u  /* ... and closes before the SP end */
+#define TL_TWT_RX_LAG_US        10000u  /* beacon timestamp to the wake check */
+#define TL_TWT_BACKSTOP_MS      2000u   /* task backstop after an SP start */
+#define TL_TWT_ANCHOR_MAX_MS    60000u  /* older blob anchor: DTIM entry */
+#define TL_TWT_MISS_TEARDOWN    2u      /* SPs in a row without a KA ACK */
+#define TL_TWT_TIM_CREDIT       3u      /* empty TIM fetches in a row, then off */
+#define TL_TWT_TIM_RETRY_SP     60u     /* SPs until one fetch is tried again */
+#define TL_TWT_TIM_WAIT_MS      200u    /* PM=0 wait of a TIM fetch */
+#define TL_TWT_TIM_LATE_MS      100u    /* a fetch with DL after this is counted */
+#define TL_TWT_HOP_MAX          20u     /* default beacon hop between SPs */
+#define TL_TWT_TIM_SP_GAP_US    1500000u    /* no TIM fetch this close to an SP */
+
+static struct lp_tl_twt s_twt;          /* agreement; int_us 0 = none */
+static uint8_t s_twt_on;                /* hook: TWT schedule in use */
+static uint8_t s_twt_new;               /* agreement changed: re-derive */
+static uint8_t s_twt_miss_run;
+static uint64_t s_twt_ka_k = UINT64_MAX;  /* SP number of the last KA */
+static uint32_t s_twt_hop_max = TL_TWT_HOP_MAX;
+/* Empty TIM fetches left; 0: the AP holds DL to the SP, no fetch */
+static uint8_t s_twt_tim_credit = TL_TWT_TIM_CREDIT;
+static uint8_t s_twt_tim_off_sp;        /* SPs since the credit ran out */
+static uint8_t s_twt_fetching;          /* drain in progress is a TIM fetch */
+static uint32_t s_twt_fetch_wait_ms;    /* longest wait of a fetch with DL */
+static uint32_t s_twt_fetch, s_twt_fetch_rx;    /* TIM fetches, with DL */
+static uint32_t s_twt_fetch_late;       /* ... with DL after TL_TWT_TIM_LATE_MS */
+static uint32_t s_twt_tim_stops;        /* times the credit ran out */
+static uint32_t s_twt_entries, s_twt_ka, s_twt_tim, s_twt_off_sp, s_twt_nofix;
+static uint32_t s_twt_backstop, s_twt_teardown, s_twt_ka_noack;
+static int32_t s_twt_ka_off_us;        /* last KA wake: TSF - SP start */
+static uint8_t s_twt_last_hop;
+static uint16_t s_twt_last_budget;
+/* Wake ahead of the SP start: the KA waits this long, ms */
+static uint32_t s_twt_ka_wait_ms;
+/* Last wakes checked against the SP window. why: 0 KA, 1 SP had its
+ * KA, 2 early, 3 late, 4 KA after a wait */
+#define TL_TWT_LOG_N            6u
+static struct {
+    int32_t off_us;             /* TSF - SP start */
+    uint32_t age_ms;            /* anchor age */
+    uint32_t res_us;            /* anchor TSF % beacon interval */
+    uint8_t why;
+} s_twt_log[TL_TWT_LOG_N];
+static uint8_t s_twt_log_i;
+
+static void tickless_twt_log(uint64_t tsf, uint64_t atsf, uint64_t start, uint32_t age,
+                             uint8_t why)
+{
+    s_twt_log[s_twt_log_i].off_us = (int32_t)((int64_t)tsf - (int64_t)start);
+    s_twt_log[s_twt_log_i].age_ms = age;
+    s_twt_log[s_twt_log_i].res_us = (uint32_t)(atsf % s_twt.bi_us);
+    s_twt_log[s_twt_log_i].why = why;
+    s_twt_log_i = (uint8_t)((s_twt_log_i + 1u) % TL_TWT_LOG_N);
+}
+
+static void tickless_twt_log_print(void)
+{
+    uint8_t i, j;
+
+    if (s_twt.bi_us == 0u) {
+        return;
+    }
+    printf("[LP-TL] twt wakes (off us/age ms/anchor res us/why), sp res %lu:",
+           (unsigned long)(s_twt.sp0_tsf % s_twt.bi_us));
+    for (i = 0u; i < TL_TWT_LOG_N; i++) {
+        j = (uint8_t)((s_twt_log_i + i) % TL_TWT_LOG_N);
+        printf(" %ld/%lu/%lu/%u", (long)s_twt_log[j].off_us,
+               (unsigned long)s_twt_log[j].age_ms, (unsigned long)s_twt_log[j].res_us,
+               s_twt_log[j].why);
+    }
+    printf("\r\n");
+}
+
+void lp_tickless_twt_set(const struct lp_tl_twt *s)
+{
+    taskENTER_CRITICAL();
+    if (s && s->int_us != 0u && s->bi_us != 0u) {
+        s_twt = *s;
+        s_twt_new = 1u;
+    } else {
+        s_twt.int_us = 0u;
+    }
+    taskEXIT_CRITICAL();
+}
+
+int lp_tickless_armed(void)
+{
+    return s_en ? 1 : 0;
+}
+
+/* SP number k and start (AP TSF) of the SP at or after tsf - back_us */
+static uint64_t tickless_twt_sp(uint64_t tsf, uint64_t back_us, uint64_t *start)
+{
+    uint64_t k = 0u, t = tsf > back_us ? tsf - back_us : 0u;
+
+    if (s_twt.int_us == 0u) {
+        *start = s_twt.sp0_tsf;
+        return 0u;
+    }
+    if (t > s_twt.sp0_tsf) {
+        k = (t - s_twt.sp0_tsf + s_twt.int_us - 1u) / s_twt.int_us;
+    }
+    *start = s_twt.sp0_tsf + k * s_twt.int_us;
+    return k;
+}
+
+/* Beacon index the full FW wakes on for the SP at start. A late
+ * beacon phase puts the SP's own beacon after the KA window: the one
+ * before it is used and the KA waits. */
+static uint64_t tickless_twt_bcn(uint64_t start, uint64_t atsf)
+{
+    uint64_t idx = start / s_twt.bi_us;
+    uint32_t ph = (uint32_t)(start % s_twt.bi_us);
+    uint32_t res = (uint32_t)(atsf % s_twt.bi_us);
+
+    if (idx != 0u && res + TL_TWT_RX_LAG_US + TL_TWT_SP_TAIL_US > ph + s_twt.dur_us) {
+        idx--;
+    }
+    return idx;
+}
+
+/* Task backstop deadline: TL_TWT_BACKSTOP_MS after the next SP start.
+ * The tick has not taken the banked oversleep yet: add it. */
+static void tickless_twt_due(uint64_t tsf, uint64_t sp_start)
+{
+    uint32_t ms = sp_start > tsf ? (uint32_t)((sp_start - tsf) / 1000u) : 0u;
+
+    s_ka_due = xTaskGetTickCountFromISR() + pdMS_TO_TICKS(s_tick_deficit_ms + ms +
+                                                          TL_TWT_BACKSTOP_MS);
+    if (s_ka_due == 0u) {
+        s_ka_due = 1u;
+    }
+}
+
+uint32_t lp_tickless_twt_hop(uint32_t hop)
+{
+    if (hop != 0u && hop <= LP_TWT_PLAN_HOP_MAX) {
+        s_twt_hop_max = hop;
+    }
+    return s_twt_hop_max;
+}
+
+/* 1: short beacon hops, a TIM hit between SPs wakes the full FW */
+static int tickless_twt_tim_on(void)
+{
+    return s_twt_hop_max < LP_TWT_PLAN_HOP_MAX && s_twt_tim_credit != 0u;
+}
+
+/* Hook, TIM wake outside an SP: 1 when the task fetches the DL now, 0
+ * when the next SP is too close */
+static int tickless_twt_fetch(void)
+{
+    uint64_t tsf, start;
+
+    if (!tickless_twt_tim_on() || lp_demo_peer_tsf_now(&tsf, NULL, NULL) != 0) {
+        return 0;
+    }
+    (void)tickless_twt_sp(tsf, 0u, &start);
+    if (start < tsf + TL_TWT_TIM_SP_GAP_US) {
+        return 0;
+    }
+    s_twt_fetch++;
+    return 1;
+}
+
+/* Task, end of a drain: rx = unicast frames arrived. Only a drain
+ * that the hook started as a TIM fetch counts. */
+static void tickless_twt_fetch_done(int rx, uint32_t wait_ms)
+{
+    if (!s_twt_on || !s_twt_fetching) {
+        return;
+    }
+    s_twt_fetching = 0u;
+    if (rx) {
+        s_twt_fetch_rx++;
+        s_twt_tim_credit = TL_TWT_TIM_CREDIT;
+        if (wait_ms > s_twt_fetch_wait_ms) {
+            s_twt_fetch_wait_ms = wait_ms;
+        }
+        if (wait_ms > TL_TWT_TIM_LATE_MS) {
+            s_twt_fetch_late++;
+        }
+    } else if (s_twt_tim_credit != 0u) {
+        s_twt_tim_credit--;
+        s_twt_tim_off_sp = 0u;
+        if (s_twt_tim_credit == 0u) {
+            s_twt_tim_stops++;
+        }
+    }
+}
+
+/* Hook, before a PDS entry: blob hop and wake budget for this entry.
+ * Leaves cycles / sleep_ms as the DTIM path set them when not in TWT. */
+static void tickless_twt_entry(uint32_t expected, uint32_t *cycles, uint32_t *sleep_ms)
+{
+    struct lp_twt_plan_in in;
+    struct lp_twt_plan_out out;
+    uint64_t tsf, atsf, start, k;
+    uint32_t age, hop_ms, c;
+
+    if (s_twt.int_us == 0u) {
+        if (s_twt_on) {
+            s_twt_on = 0u;
+            IOT2LP_PARA->dtim_num = lp_demo_get_dtim_num();
+        }
+        return;
+    }
+    if (lp_demo_peer_tsf_now(&tsf, &atsf, &age) != 0 || age > TL_TWT_ANCHOR_MAX_MS) {
+        /* No fresh anchor: one DTIM cycle re-anchors the blob */
+        s_twt_nofix++;
+        IOT2LP_PARA->dtim_num = lp_demo_get_dtim_num();
+        *cycles = 1u;
+        return;
+    }
+    if (!s_twt_on || s_twt_new) {
+        s_twt_on = 1u;
+        s_twt_new = 0u;
+        s_twt_ka_k = UINT64_MAX;
+        s_twt_miss_run = 0u;
+        s_twt_tim_credit = TL_TWT_TIM_CREDIT;
+        (void)tickless_twt_sp(tsf, 0u, &start);
+        tickless_twt_due(tsf, start);
+    }
+    in.bi_us = s_twt.bi_us;
+    in.anchor = atsf / s_twt.bi_us;
+    in.now_tsf = tsf;
+    in.hop_max = tickless_twt_tim_on() ? s_twt_hop_max : LP_TWT_PLAN_HOP_MAX;
+    /* Next SP whose TBTT the blob can still reach, not one with a KA */
+    k = tickless_twt_sp(tsf, 0u, &start);
+    while (tickless_twt_bcn(start, atsf) * s_twt.bi_us <= tsf + LP_TWT_PLAN_LEAD_US ||
+           k == s_twt_ka_k) {
+        k++;
+        start += s_twt.int_us;
+    }
+    in.sp = tickless_twt_bcn(start, atsf);
+    if (lp_twt_plan(&in, &out) != 0) {
+        s_twt_nofix++;
+        IOT2LP_PARA->dtim_num = lp_demo_get_dtim_num();
+        return;
+    }
+    s_twt_entries++;
+    IOT2LP_PARA->dtim_num = out.dtim_num;
+    hop_ms = (uint32_t)(((uint64_t)out.dtim_num * s_twt.bi_us) / 1000u);
+    c = (expected + hop_ms - 1u) / hop_ms;
+    if (c == 0u) {
+        c = 1u;
+    }
+    if (c > out.budget) {
+        c = out.budget;
+    }
+    s_twt_last_hop = out.dtim_num;
+    s_twt_last_budget = (uint16_t)c;
+    IOT2LP_PARA->clk_mcu_div |= LP_FW_CLK_TIM_DEFER |
+                                (tickless_twt_tim_on() ? 0u : LP_FW_CLK_TIM_HOLD);
+    *cycles = c;
+    *sleep_ms = hop_ms;
+}
+
+/* Hook, after a PDS wake: 1 when this wake is inside an SP that has had
+ * no keepalive yet (the KA goes out now), whatever woke the chip */
+static int tickless_twt_wake(void)
+{
+    uint64_t tsf, atsf, start, k;
+    uint32_t age;
+
+    if (!s_twt_on || s_twt.int_us == 0u || lp_demo_peer_tsf_now(&tsf, &atsf, &age) != 0) {
+        return 0;
+    }
+    k = tickless_twt_sp(tsf, s_twt.dur_us, &start);
+    if (k == s_twt_ka_k || tsf + s_twt.bi_us < start ||
+        tsf + TL_TWT_SP_TAIL_US > start + s_twt.dur_us) {
+        s_twt_off_sp++;
+        tickless_twt_log(tsf, atsf, start, age, k == s_twt_ka_k ? 1u :
+                         tsf + TL_TWT_SP_TAIL_US > start + s_twt.dur_us ? 3u : 2u);
+        return 0;
+    }
+    if (tsf + TL_TWT_SP_EARLY_US + (start % s_twt.bi_us) < start) {
+        s_twt_ka_wait_ms = (uint32_t)((start - tsf) / 1000u) + 1u;
+        tickless_twt_log(tsf, atsf, start, age, 4u);
+    } else {
+        s_twt_ka_wait_ms = 0u;
+        tickless_twt_log(tsf, atsf, start, age, 0u);
+    }
+    s_twt_ka_k = k;
+    s_twt_ka++;
+    if (s_twt_tim_credit == 0u && ++s_twt_tim_off_sp >= TL_TWT_TIM_RETRY_SP) {
+        s_twt_tim_credit = 1u;
+    }
+    s_twt_ka_off_us = (int32_t)((int64_t)tsf - (int64_t)start);
+    tickless_twt_due(tsf, start + s_twt.int_us);
+    return 1;
+}
+
+/* Task backstop fired in TWT mode: no wake landed in the SP */
+static void tickless_twt_backstop(void)
+{
+    uint64_t tsf, start;
+
+    s_twt_backstop++;
+    s_twt_miss_run++;
+    printf("[LP-TL] twt: SP missed, off_sp %lu nofix %lu hop %u budget %u dur %lu us\r\n",
+           (unsigned long)s_twt_off_sp, (unsigned long)s_twt_nofix, s_twt_last_hop,
+           s_twt_last_budget, (unsigned long)s_twt.dur_us);
+    tickless_twt_log_print();
+    if (lp_demo_peer_tsf_now(&tsf, NULL, NULL) == 0) {
+        (void)tickless_twt_sp(tsf, 0u, &start);
+        tickless_twt_due(tsf, start);
+    } else {
+        s_ka_due = xTaskGetTickCount() + pdMS_TO_TICKS(s_ka_ms);
+    }
+}
+
+/* KA tail in TWT mode: ack < 0 = no ACK inside the wait */
+static void tickless_twt_ka_done(int ack)
+{
+    if (ack >= 0) {
+        s_twt_miss_run = 0u;
+        return;
+    }
+    s_twt_ka_noack++;
+    s_twt_miss_run++;
+}
+
+/* Task context: give up on the agreement after missed SPs */
+static void tickless_twt_check(void)
+{
+    if (s_twt_on && s_twt_miss_run >= TL_TWT_MISS_TEARDOWN) {
+        s_twt_miss_run = 0u;
+        s_twt_teardown++;
+        printf("[LP-TL] twt: %u SPs without a KA ACK -> teardown, DTIM "
+               "(backstop %lu noack %lu nofix %lu off_sp %lu)\r\n",
+               (unsigned)TL_TWT_MISS_TEARDOWN, (unsigned long)s_twt_backstop,
+               (unsigned long)s_twt_ka_noack, (unsigned long)s_twt_nofix,
+               (unsigned long)s_twt_off_sp);
+        (void)lp_twt_teardown_owed();
+    }
+}
+
+void lp_tickless_twt_print(void)
+{
+    printf("tl twt: on %u int %lu us dur %lu us entries %lu ka %lu tim %lu off_sp %lu "
+           "nofix %lu backstop %lu noack %lu teardown %lu hop %u budget %u\r\n",
+           s_twt_on, (unsigned long)s_twt.int_us, (unsigned long)s_twt.dur_us,
+           (unsigned long)s_twt_entries, (unsigned long)s_twt_ka, (unsigned long)s_twt_tim,
+           (unsigned long)s_twt_off_sp, (unsigned long)s_twt_nofix,
+           (unsigned long)s_twt_backstop, (unsigned long)s_twt_ka_noack,
+           (unsigned long)s_twt_teardown, s_twt_last_hop, s_twt_last_budget);
+    printf("tl twt: hop max %lu fetch %lu rx %lu late %lu wait max %lu ms credit %u stops %lu "
+           "retry sp %u\r\n",
+           (unsigned long)s_twt_hop_max, (unsigned long)s_twt_fetch,
+           (unsigned long)s_twt_fetch_rx, (unsigned long)s_twt_fetch_late,
+           (unsigned long)s_twt_fetch_wait_ms, s_twt_tim_credit,
+           (unsigned long)s_twt_tim_stops, s_twt_tim_off_sp);
+    tickless_twt_log_print();
+}
+#endif /* CONFIG_WIFI_TWT_REQ */
+
 #ifdef CONFIG_LWIP_LP
 static int s_ka_ack_exit = 1;        /* keepalive: PM=1 as soon as the KA is ACKed */
 #else
@@ -804,7 +1168,7 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
         /* Park the idle task while the service task drains a wake (s_pause) or
          * while tickless is disarming (!s_en). UNMASK before WFI: the FreeRTOS
          * critical section wrapping this hook clears mstatus.MIE, and the
-         * Nuclei ECLIC WFI never idles while masked — it returns at once, the
+         * ECLIC WFI never idles while masked — it returns at once, the
          * tick never advances, the idle task busy-loops and starves beacon RX
          * so the cycle's wake is missed. portENABLE_INTERRUPTS restores MIE;
          * the same idiom guards the two cycles==0 WFI sites below. (JTAG
@@ -841,7 +1205,11 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
         printf("[LP-TL] unsolicited DL -> drain #%lu (entries=%lu)\r\n",
                (unsigned long)s_dl_drains, (unsigned long)s_pds_entries);
         if (s_task != NULL) {
-            if (!s_dl_drain_only) {
+            if (!s_dl_drain_only
+#ifdef CONFIG_WIFI_TWT_REQ
+                && !s_twt_on
+#endif
+                ) {
                 s_ka_due = xTaskGetTickCountFromISR() +
                            pdMS_TO_TICKS(s_ka_ms);
                 s_ka_pending = 1;
@@ -860,7 +1228,7 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
     /* Freeze the tick from here to vTaskStepTick: xExpectedIdleTime bounds
      * the step against xNextTaskUnblockTime, and any tick that sneaks in
      * before PDS entry would break that bound (vTaskStepTick asserts).
-     * CAUTION: the Nuclei ECLIC WFI does NOT wake for interrupts at or
+     * CAUTION: the ECLIC WFI does NOT wake for interrupts at or
      * below the MTH threshold this mask raises — never WFI while masked
      * (see the cycles==0 branch below). The PDS path itself is fine: its
      * wake is a PDS-controller hardware reset, not an interrupt take. */
@@ -869,6 +1237,13 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
         portENABLE_INTERRUPTS();
         return;
     }
+#ifdef CONFIG_WIFI_TWT_REQ
+    if (lp_twt_setup_hold()) {
+        portENABLE_INTERRUPTS();
+        __asm__ volatile("wfi");
+        return;
+    }
+#endif
     s_dbg_calls++;
     if (xExpectedIdleTime > s_dbg_max_expected) {
         s_dbg_max_expected = xExpectedIdleTime;
@@ -888,7 +1263,7 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
     uint32_t cycles = (xExpectedIdleTime + s_dtim_ms - 1u) / s_dtim_ms;
     if (cycles == 0 && xExpectedIdleTime < TICKLESS_MIN_PDS_MS) {
         /* Idle window too short to be worth a PDS round trip. UNMASK
-         * BEFORE parking: the Nuclei ECLIC WFI does not wake for
+         * BEFORE parking: the ECLIC WFI does not wake for
          * interrupts at or below MTH, so a masked WFI here is a
          * permanent park on an associated system (JTAG'd: MTH=0xFF, tick
          * IP=1/IE=1, mtime>>mtimecmp, CPU parked — the 0-3-entry wedge).
@@ -942,11 +1317,18 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
     }
 
     uint32_t slept_ms = 0;
+    uint32_t entry_ms = s_dtim_ms;
     int reason;
+#ifdef CONFIG_WIFI_TWT_REQ
+    IOT2LP_PARA->clk_mcu_div &= ~(LP_FW_CLK_TIM_DEFER | LP_FW_CLK_TIM_HOLD);
+    if (s_timonly_cycles == 0u && s_seed_max == 0u) {
+        tickless_twt_entry(xExpectedIdleTime, &cycles, &entry_ms);
+    }
+#endif
     s_dbg_last_cycles = cycles;          /* beat: residency budget this entry */
     s_dbg_last_exp = xExpectedIdleTime;  /* beat: the deadline it came from */
     HEAP_ACC(s_heap_acc_pds,
-             reason = lp_demo_sleep_from_idle(s_dtim_ms, cycles,
+             reason = lp_demo_sleep_from_idle(entry_ms, cycles,
                                               s_ps_active != 0, &slept_ms));
     s_dbg_last_slept = slept_ms;         /* beat: what the blob reported back */
     if (reason < 0) {
@@ -976,7 +1358,7 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
          * 20 s straight, which starved the console and cost 34 beacons -> link
          * lost -> a missed DTIM wake. The old `reason <= -2` split had no basis;
          * -1 waits for a HW event exactly like -2 does. The reference SDK
-         * does __WFI(); return; at its own gate too. UNMASK first -- the Nuclei
+         * does __WFI(); return; at its own gate too. UNMASK first -- the
          * ECLIC WFI does not idle while masked (same hazard as the two WFI
          * sites above). */
         __asm__ volatile("wfi");
@@ -1049,6 +1431,32 @@ void vApplicationSleep(uint32_t xExpectedIdleTime)
      * when a keepalive is due (s_ka_due advanced HERE -> notify exactly once
      * per period; a keepalive-only wake is flagged so the task takes the
      * MINIMAL path — bare TX, no PS churn). */
+#ifdef CONFIG_WIFI_TWT_REQ
+    if (s_twt.int_us != 0u && s_task != NULL) {
+        /* TWT: the KA goes out on the wake inside the SP, TIM or not;
+         * the tick deadline is only the task backstop. A TIM outside the
+         * SP is fetched when the hop limit asks for it. */
+        int ka = tickless_twt_wake();
+        int fetch = 0;
+        int loss = (IOT2LP_PARA->wakeup_reason & LP_FW_WAKEUP_AP_LOSS) != 0u;
+        if (reason == HAL_LP_WAKEUP_WIFI) {
+            s_wifi_wakes++;
+            if (!ka && !loss) {
+                s_twt_tim++;
+                fetch = tickless_twt_fetch();
+            }
+        }
+        s_twt_fetching = (uint8_t)fetch;
+        if (ka || loss || fetch) {
+            s_ka_pending = ka ? 1 : s_ka_pending;
+            s_pause = 1;
+            BaseType_t woken = pdFALSE;
+            vTaskNotifyGiveFromISR(s_task, &woken);
+            (void)woken;
+        }
+        return;
+    }
+#endif
     if (reason == HAL_LP_WAKEUP_WIFI && s_task != NULL) {
         s_wifi_wakes++;
         s_pause = 1;
@@ -1169,20 +1577,21 @@ static int tickless_recv_poll(char *buf, size_t len, int polls)
  * the frame that arrives with More Data clear says its queue is empty (the
  * 802.11 rule ps_check_frame applies while PS is on -- PS is off during this
  * drain), so leave one poll after it instead of holding PM=0 for the full
- * TICKLESS_WAKE_DRAIN_POLLS x 100 ms. uc0 = rxl_uc_rx_count before the null.
+ * bound_ms. uc0 = rxl_uc_rx_count before the null.
  * Measured 2026-09-07 (NUC ping every 60 s, same image): 542 -> 69 ms and
  * 43 -> 6 mC per TIM wake, every ping answered. The old bound stays for a TIM
  * race with nothing behind it. */
-static int tickless_wake_drain(char *buf, size_t len, uint32_t uc0)
+static uint32_t s_drain_ms;     /* PM=0 time of the last drain */
+static int tickless_wake_drain(char *buf, size_t len, uint32_t uc0, uint32_t bound_ms)
 {
     extern volatile uint32_t rxl_uc_rx_count;
     extern volatile uint8_t rxl_uc_rx_more_data;
-    const uint32_t bound_ms = TICKLESS_WAKE_DRAIN_POLLS * TICKLESS_RX_POLL_MS;
     uint32_t waited = 0;
     int seen = 0;
 
     for (;;) {
         int n = tickless_recv_once(buf, len);
+        s_drain_ms = waited;
         if (n != 0) {
             return n;
         }
@@ -1944,7 +2353,7 @@ static int tickless_connect(void)
  * 2 s gap took, and hand the caller a "link DEAD" it then paid
  * TICKLESS_LINK_RETRY_MS for.
  *
- * HW-observed 2026-08-02 on LAB03, one episode end to end:
+ * HW-observed 2026-08-02 on a test AP, one episode end to end:
  *   08:37:00  disconnect, socket dies
  *   08:37:00  "no route (STA down)" -> reconnect 1/2 failed
  *   08:37:05  CTRL-EVENT-CONNECTED -- the link is BACK
@@ -2064,8 +2473,23 @@ static int tickless_park_ms(uint32_t ms)
             break;
         }
         if (s_pause) {
+#ifdef CONFIG_LP_TICKLESS_PARK_STOP
+            TickType_t until = xTaskGetTickCount() +
+                               pdMS_TO_TICKS(TICKLESS_ACK_SETTLE_MS);
+
+            tickless_ps_exit();
+            /* a stop during the settle ends the park without re-entering PS */
+            while (s_en && (int32_t)(until - xTaskGetTickCount()) > 0) {
+                (void)ulTaskNotifyTake(pdTRUE, until - xTaskGetTickCount());
+            }
+            if (!s_en) {
+                stopped = 1;
+                break;
+            }
+#else
             tickless_ps_exit();
             vTaskDelay(pdMS_TO_TICKS(TICKLESS_ACK_SETTLE_MS));
+#endif
             if (wifi_mgmr_sta_ps_enter_static() != 0) {
                 break;
             }
@@ -2145,12 +2569,15 @@ static int tickless_link_check(void)
          * TICKLESS_KEEPALIVE_TRIES. A silent HI is a lost packet far more often
          * than a lost peer, and TCP retransmits the very segment we are waiting
          * on, so the cure is to keep waiting rather than to rebuild. */
+        int all_tmo = 1;
+
         for (uint32_t a = 1; a <= TICKLESS_KEEPALIVE_TRIES; a++) {
             int sn = send(s_sock, "HI\n", 3, 0);
 
             if (sn != 3) {
                 printf("[LP-TL] ka try%lu send=%d errno=%d\r\n",
                        (unsigned long)a, sn, errno);
+                all_tmo = 0;
                 break;                  /* socket refuses TX: really gone */
             }
             n = tickless_recv_poll(buf, sizeof(buf), TICKLESS_KEEPALIVE_POLLS);
@@ -2162,6 +2589,7 @@ static int tickless_link_check(void)
                  * help and the two have different culprits, so name which. */
                 printf("[LP-TL] ka try%lu %s errno=%d\r\n", (unsigned long)a,
                        rxp_why_str(), s_rxp_errno);
+                all_tmo = 0;
                 break;
             }
             if (n == 0) {
@@ -2182,6 +2610,16 @@ static int tickless_link_check(void)
                 return 0;
             }
         }
+#ifdef CONFIG_WIFI_TWT_REQ
+        /* The AP may still hold our DL for TWT SPs: keep the socket,
+         * the next standby wake sends the teardown again */
+        if (all_tmo && lp_twt_guard_hold()) {
+            printf("[LP-TL] no ECHO in a TWT guard stall -> link kept\r\n");
+            return 0;
+        }
+#else
+        (void)all_tmo;
+#endif
         printf("[LP-TL] keepalive got no ECHO -> link dead, reconnecting\r\n");
         close(s_sock);
         s_sock = -1;
@@ -2286,6 +2724,12 @@ static int tickless_standby_cycle_body(void)
     s_ka_pending = 0;
     s_ka_sent = 0;
     s_ka_due = xTaskGetTickCount() + pdMS_TO_TICKS(s_ka_ms);
+#ifdef CONFIG_WIFI_TWT_REQ
+    s_twt_on = 0u;
+    /* The task can run before the first PDS entry of this standby: an
+     * AP-loss flag of an earlier standby is not about this link */
+    IOT2LP_PARA->wakeup_reason &= ~LP_FW_WAKEUP_AP_LOSS;
+#endif
     /* DO NOT call wifi_mgmr_sta_autoconnect_enable() here: repeat mode already
      * enables it once in lp_tickless_start(), so a call here changes no state
      * and only costs a supplicant round-trip right after entering PS. */
@@ -2297,6 +2741,9 @@ static int tickless_standby_cycle_body(void)
     /* Enter standby with peers' ARP cache already warm; the keepalive refresh
      * only starts one TICKLESS_KEEPALIVE_MS later. */
     HEAP_ACC(s_heap_acc_arp, tickless_arp_announce());
+#ifdef CONFIG_WIFI_TWT_REQ
+    lp_twt_on_standby(1);
+#endif
 
     int span = -1;                  /* post-wait branch whose span is open */
 
@@ -2350,6 +2797,17 @@ static int tickless_standby_cycle_body(void)
         uint32_t notified;
         HEAP_ACC(s_heap_acc_wait, notified = ulTaskNotifyTake(pdTRUE, wait));
         HEAP_SPAN_OPEN();
+#ifdef CONFIG_WIFI_TWT_REQ
+        if (notified == 0 && !s_pause && s_en && s_twt_on && s_twt.int_us != 0u &&
+            s_ka_due != 0u &&
+            (int32_t)(xTaskGetTickCount() - s_ka_due) >= 0) {
+            /* No wake inside the last SP: no KA outside it, replan */
+            tickless_twt_backstop();
+            tickless_twt_check();
+            span = HEAP_SPAN_GAP;
+            continue;
+        }
+#endif
         if (notified == 0 && !s_pause &&
             s_en && s_ka_due != 0u &&
             (int32_t)(xTaskGetTickCount() - s_ka_due) >= 0) {
@@ -2429,7 +2887,7 @@ static int tickless_standby_cycle_body(void)
              * PDS, no more notifies) and the idle task spins. JTAG-caught
              * 2026-07-22: PC=0x13007778, s_pause=1, s_ka_pending=0 (a lost
              * TIM notify), MTH=0/MIE=1 (no masking) — a pure handoff race, not
-             * a Nuclei port issue. Gating on s_pause makes a lost/raced notify
+             * a CPU port issue. Gating on s_pause makes a lost/raced notify
              * self-heal: the next timeout falls through to the drain below.
              *
              * Periodic standby socket health check — no TX, no PS exit
@@ -2499,8 +2957,22 @@ static int tickless_standby_cycle_body(void)
             s_ka_sent++;
             /* Cadence proof on the console (stall bisect 2026-08-04): one
              * short line per keepalive, every TICKLESS_KEEPALIVE_MS. */
-            printf("[LP-TL] ka #%lu (entries=%lu)\r\n",
-                   (unsigned long)s_ka_sent, (unsigned long)s_pds_entries);
+#ifdef CONFIG_WIFI_TWT_REQ
+            if (s_twt_on && s_twt.int_us != 0u) {
+                if (s_twt_ka_wait_ms != 0u) {
+                    /* The tick skips the banked oversleep: add it */
+                    vTaskDelay(pdMS_TO_TICKS(s_twt_ka_wait_ms + s_tick_deficit_ms));
+                    s_twt_ka_wait_ms = 0u;
+                }
+                printf("[LP-TL] ka #%lu (entries=%lu) sp%+ld us\r\n",
+                       (unsigned long)s_ka_sent, (unsigned long)s_pds_entries,
+                       (long)s_twt_ka_off_us);
+            } else
+#endif
+            {
+                printf("[LP-TL] ka #%lu (entries=%lu)\r\n",
+                       (unsigned long)s_ka_sent, (unsigned long)s_pds_entries);
+            }
             tickless_ps_exit();
             /* Keep the PEER's ARP cache for us warm, unicast: the broadcast
              * form drew ARP replies from two other hosts on LAB10's LAN, held
@@ -2513,6 +2985,9 @@ static int tickless_standby_cycle_body(void)
              * that is actually ours. We are already awake for the keepalive, so
              * announcing here costs no extra wake. */
             HEAP_ACC(s_heap_acc_arp, tickless_arp_announce());
+#ifdef CONFIG_WIFI_TWT_REQ
+            lp_twt_guard_ev(LP_TWT_GEV_WAKE);
+#endif
             int sn;
             HEAP_ACC(s_heap_acc_snd, sn = send(s_sock, "KA\n", 3, MSG_DONTWAIT));
 #ifdef LP_RXW_DIAG
@@ -2521,6 +2996,7 @@ static int tickless_standby_cycle_body(void)
 #endif
             int kn = -1;
             int ack = -2;       /* < 0 keeps the settle (see TICKLESS_KA_ACK_*) */
+            int ka_report;
             if (sn == 3) {
                 if (s_ka_ack_exit) {
                     ack = tickless_tx_ack_wait(TICKLESS_KA_ACK_BOUND_MS);
@@ -2568,6 +3044,13 @@ static int tickless_standby_cycle_body(void)
              * nothing about the link, and bounding standby on it would end every
              * healthy standby after a few keepalives. link_check's keepalive does
              * send "HI", which is why ITS "no ECHO" IS a real signal. */
+#ifdef CONFIG_WIFI_TWT_REQ
+            if (ack >= 0 && lp_twt_on_ka()) {
+                while (lp_twt_setup_hold()) {
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                }
+            }
+#endif
             /* Re-announce PM=1 (the bracket's closing half; see the branch
              * head). Same contract as the TIM drain's re-arm below. */
             {
@@ -2591,7 +3074,14 @@ static int tickless_standby_cycle_body(void)
                 }
                 RXW_KA(5, ka_rearm);
             }
-            tickless_beat_flush();
+            /* Console output keeps the chip awake until the UART drains:
+             * report a timeout, a profiled KA and every 64th KA only */
+            ka_report = ack < 0 || (s_ka_sent & 63u) == 0u || s_ka_prof_ms != 0u;
+            if (ka_report) {
+                tickless_beat_flush();
+            } else {
+                s_beat_pending = 0u;
+            }
             tickless_rx_seen_sync();
             s_pause = 0;                 /* resume PDS: standby continues */
             /* Feeds the phase loop. A timeout (-1) or a socket that is not
@@ -2600,8 +3090,23 @@ static int tickless_standby_cycle_body(void)
             if (ack >= 0) {
                 s_ka_last_ack_ms = ack;
             }
-            printf("[LP-TL] ka drained (ack %d ms, %lu ack timeouts), PS re-armed, "
-                   "PDS resumes\r\n", ack, (unsigned long)s_ka_ack_timeouts);
+#ifdef CONFIG_WIFI_TWT_REQ
+            if (ack >= 0) {
+                lp_twt_guard_ev(LP_TWT_GEV_DATA);
+            }
+            if (s_twt_on) {
+                /* An acked KA clears the macsw beacon-loss count. */
+                if (ack >= 0) {
+                    lp_twt_link_ok();
+                }
+                tickless_twt_ka_done(ack);
+                tickless_twt_check();
+            }
+#endif
+            if (ka_report) {
+                printf("[LP-TL] ka drained (ack %d ms, %lu ack timeouts), PS re-armed, "
+                       "PDS resumes\r\n", ack, (unsigned long)s_ka_ack_timeouts);
+            }
             if (s_ka_prof_ms) {
                 /* -1 = never observed inside the wait. cfm1/cfmN bracket the
                  * TX confirms (n=2 means the gratuitous ARP's confirm is in
@@ -2658,13 +3163,25 @@ static int tickless_standby_cycle_body(void)
          * "drainA" without "drainB" on the console names the blocker. */
         printf("[LP-TL] drainA (entries=%lu)\r\n",
                (unsigned long)s_pds_entries);
+#ifdef CONFIG_WIFI_TWT_REQ
+        lp_twt_guard_ev(LP_TWT_GEV_WAKE);
+#endif
         int n;
         {
             extern volatile uint32_t rxl_uc_rx_count;
             uint32_t uc0 = rxl_uc_rx_count;   /* what the AP flushes lands after the null */
             tickless_ps_exit();
             printf("[LP-TL] drainB\r\n");
-            n = tickless_wake_drain(buf, sizeof(buf), uc0);
+            uint32_t bound = TICKLESS_WAKE_DRAIN_POLLS * TICKLESS_RX_POLL_MS;
+#ifdef CONFIG_WIFI_TWT_REQ
+            if (s_twt_on) {
+                bound = TL_TWT_TIM_WAIT_MS;
+            }
+#endif
+            n = tickless_wake_drain(buf, sizeof(buf), uc0, bound);
+#ifdef CONFIG_WIFI_TWT_REQ
+            tickless_twt_fetch_done(rxl_uc_rx_count != uc0, s_drain_ms);
+#endif
         }
         if (n < 0) {
             /* The socket died under us — often fetched by this very TIM wake
@@ -2679,6 +3196,9 @@ static int tickless_standby_cycle_body(void)
                    "-> reconnect\r\n", (unsigned long)s_pds_entries);
             return 4;
         }
+#ifdef CONFIG_WIFI_TWT_REQ
+        lp_twt_guard_ev(n > 0 ? LP_TWT_GEV_DATA : LP_TWT_GEV_EMPTY);
+#endif
         if (n > 0) {
             printf("[LP-TL] host msg after %lu PDS entries "
                    "(%lu WIFI wakes): %s\r\n",
@@ -2738,6 +3258,10 @@ static int tickless_standby_cycle(void)
 {
     tickless_net_lp(1);
     int r = tickless_standby_cycle_body();
+#ifdef CONFIG_WIFI_TWT_REQ
+    IOT2LP_PARA->clk_mcu_div &= ~(LP_FW_CLK_TIM_DEFER | LP_FW_CLK_TIM_HOLD);
+    lp_twt_on_standby(0);
+#endif
     tickless_net_lp(0);
     return r;
 }
@@ -2839,11 +3363,11 @@ static void tickless_escalate(const char *why)
      * backoff, unprompted.
      *
      * A caution for whoever next sees this ladder spin without recovering:
-     * 2026-08-01 that was the AP, not us. On LAB03 every attempt reached
+     * 2026-08-01 that was the AP, not us. On a test AP every attempt reached
      * "state=4WAY_HANDSHAKE" and was deauthenticated reason=1, ~8.7 s in, 51
      * times running -- while the same DUT, seconds later and unchanged,
      * associated with LAB02 first try and got an IP. Repeated MAC resets are
-     * what earns that ban (see the SAE lab03 bug notes), so this escalation
+     * what earns that ban (see the SAE bug notes), so this escalation
      * path can provoke it. Discriminate by switching AP BEFORE concluding the
      * DUT cannot re-associate. */
     if (tickless_wait_assoc() != 0) {

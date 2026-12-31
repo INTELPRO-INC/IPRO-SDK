@@ -148,6 +148,9 @@ extern void test_hal_rtc_run(void);
 #ifdef CONFIG_TEST_HAL_ADC
 extern void test_hal_adc_run(void);
 #endif
+#ifdef CONFIG_TEST_BSP_BOARD
+extern void test_bsp_board_run(void);
+#endif
 
 /* --- HW Crypto engine tests --- */
 #ifdef CONFIG_TEST_SEC_AES
@@ -261,6 +264,9 @@ static const test_suite_t test_suites[] = {
 #endif
 #ifdef CONFIG_TEST_HAL_ADC
     { .name = "hal_adc",   .group = TEST_GROUP_HAL, .run = test_hal_adc_run },
+#endif
+#ifdef CONFIG_TEST_BSP_BOARD
+    { .name = "bsp_board", .group = TEST_GROUP_HAL, .run = test_bsp_board_run },
 #endif
 
     /* ---- HW Crypto engine tests ---- */

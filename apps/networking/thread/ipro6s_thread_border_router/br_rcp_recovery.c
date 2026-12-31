@@ -83,6 +83,25 @@ uint32_t br_rcp_recovery_count(void)
     return read_count();
 }
 
+bool br_rcp_recovery_incompatible(void)
+{
+    ot_rcp_fault_t fault;
+
+    return ot_rcp_get_fault(&fault) && fault.exit_code == OT_EXIT_RADIO_SPINEL_INCOMPATIBLE_CODE;
+}
+
+bool br_rcp_recovery_reboot_pending(uint32_t *seconds_left)
+{
+    taskENTER_CRITICAL();
+    bool pending = s_reboot_pending && !s_hold;
+    TickType_t left = (int32_t)(s_reboot_at - xTaskGetTickCount()) > 0 ? s_reboot_at - xTaskGetTickCount() : 0;
+    taskEXIT_CRITICAL();
+    if (seconds_left) {
+        *seconds_left = pending ? (uint32_t)((left * portTICK_PERIOD_MS + 999u) / 1000u) : 0u;
+    }
+    return pending;
+}
+
 uint32_t br_rcp_recovery_delay_s(uint32_t count, bool in_ot_task)
 {
     uint32_t shift;

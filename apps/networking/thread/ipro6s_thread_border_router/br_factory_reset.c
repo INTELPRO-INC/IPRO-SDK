@@ -25,6 +25,9 @@
 #include "ipro_log.h"
 #include <easyflash.h>
 #include <stddef.h>
+#ifdef CONFIG_THREAD_BR_BLE_MANAGEMENT
+#include "br_bond_epoch.h"
+#endif
 #if defined(CONFIG_SHELL) && !defined(CONFIG_MATTER_ENABLE)
 #include "shell.h"
 #include <stdio.h>
@@ -44,6 +47,16 @@ static bool sPending, sIncomplete;
 
 int br_factory_reset_request(void)
 {
+#ifdef CONFIG_THREAD_BR_BLE_MANAGEMENT
+    /* The erase drops the BLE bond. The advertised bond epoch moves on first
+     * and records no bond; its key survives the erase, so the reset comes back
+     * with a new epoch and the app may then remove its stale bond. If this
+     * write fails the record still holds the bond, and the first boot after
+     * the erase finds the store empty and moves the epoch on then. */
+    const int epoch_error = br_bond_epoch_settle(true, false, NULL);
+    if (epoch_error != EF_NO_ERR)
+        IPRO_LOGW(TAG, "Bond epoch not saved error=%d; the boot after the erase moves it on", epoch_error);
+#endif
     /* Staged write with read-back verification: success means committed. */
     const int error = ef_env_set_checked(BR_FACTORY_RESET_KEY, sJournal, sizeof(sJournal));
     if (error != EF_NO_ERR) {

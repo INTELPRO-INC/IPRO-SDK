@@ -1,0 +1,55 @@
+[
+  {
+    "name": "fan_power",
+    "description": "Turn the fan on or off.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "fan_speed",
+    "description": "Set the fan speed.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "speed": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      },
+      "required": [
+        "speed"
+      ]
+    }
+  },
+  {
+    "name": "fan_timer",
+    "description": "Turn the fan off after some minutes.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      },
+      "required": [
+        "minutes"
+      ]
+    }
+  }
+]

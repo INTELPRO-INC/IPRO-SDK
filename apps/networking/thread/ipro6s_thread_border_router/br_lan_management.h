@@ -25,5 +25,7 @@
 int br_lan_start(void);
 /* Export only through the authenticated L4 BLE management link. */
 int br_lan_credentials(uint8_t output[70]);
+/* The TLS listener is up (SETUP_STATE lan_state). */
+bool br_lan_ready(void);
 void br_lan_publish(otInstance *instance, bool running);
 #endif

@@ -53,8 +53,17 @@
 #define LIST_LABEL_MAX 10   /* label characters shown in the per-class list */
 
 /* Off: the stream shows the scene as the NPU sees it, so Studio's crop of the
- * box is the model's input. Studio mirrors its own preview if it wants to. */
+ * box is the model's input. Studio mirrors its own preview if it wants to.
+ * CONFIG_REEF_CAM_HMIRROR starts with it on, for a camera module mounted the
+ * other way round (with CONFIG_REEF_CAM_NO_VFLIP: the picture turned 180
+ * degrees). Only the stream is mirrored: the NPU still reads the ISP's frame,
+ * so the classifier sees the left-right mirror of what Studio crops from the
+ * stream. `teach mirror on|off` changes it until the next reset. */
+#ifdef CONFIG_REEF_CAM_HMIRROR
+static bool s_mirror = true;
+#else
 static bool s_mirror = false;
+#endif
 
 void uvc_teach_overlay(uint8_t *f, const uint8_t *src, int w, int h, int crop_w, int crop_h)
 {

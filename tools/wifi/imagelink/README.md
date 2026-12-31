@@ -1,7 +1,7 @@
 # tools/wifi/imagelink — PC side of the IPRO6M EVK image link
 
-Stands in for either board of [`apps/platform/ipro6m_evk_imagelink`](../../../apps/platform/ipro6m_evk_imagelink/README.md)
-(tracker/ipro6#76). Standard-library Python 3. The datagram format and reassembly rules in
+Stands in for either board of [`apps/platform/ipro6m_evk_imagelink`](../../../apps/platform/ipro6m_evk_imagelink/README.md).
+Standard-library Python 3. The datagram format and reassembly rules in
 `linkproto.py` are the firmware's (`src/link_proto.c`).
 
 | Command | Stands in for | Board side |

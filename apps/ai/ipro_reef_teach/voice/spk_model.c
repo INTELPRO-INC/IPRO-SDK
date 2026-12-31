@@ -142,6 +142,26 @@ static uint32_t legacy_size(const uint8_t *blob, uint32_t room)
     return !memcmp(h.magic, "SPKB", 4) && h.total >= SPKB_HDR && h.total <= room ? h.total : 0;
 }
 
+#ifdef REEF_VOICE_BUILTIN
+/* voice/spk_blob.S: model/model_b.spkb in the firmware's read-only data */
+extern const uint8_t g_spk_model_blob[], g_spk_model_blob_end[];
+
+const ipro_ai_slot_t *spk_model_slot(void)
+{
+    return NULL;
+}
+
+/* The linked blob, reported as the store reports a committed model (MODEL prints the same
+ * line): spk_model_init() checks its CRC as it does for a model from flash. */
+static int model_find(ipro_ai_blob_t *found)
+{
+    (void)legacy_size;
+    const uint32_t bytes = (uint32_t)(g_spk_model_blob_end - g_spk_model_blob);
+    *found = (ipro_ai_blob_t){ .data = g_spk_model_blob, .bytes = bytes, .crc = utils_crc32(g_spk_model_blob, bytes),
+                               .format = 1u, .state = IPRO_AI_SLOT_COMMITTED, .why = "" };
+    return 0;
+}
+#else
 static const ipro_ai_slot_t s_slot = {
     .partition = MFG_PARTITION, .offset = VOICE_MFG_OFFSET, .size = VOICE_MFG_SIZE,
     .banks = 1, .kind = IPRO_AI_KIND_VOICE, .legacy_size = legacy_size,
@@ -151,6 +171,12 @@ const ipro_ai_slot_t *spk_model_slot(void)
 {
     return &s_slot;
 }
+
+static int model_find(ipro_ai_blob_t *found)
+{
+    return ipro_ai_store_open(&s_slot, found);
+}
+#endif
 
 int spk_model_payload_ok(const uint8_t *blob, uint32_t bytes)
 {
@@ -190,7 +216,7 @@ int spk_model_init(void)
     if (!s_lock) {
         s_lock = xSemaphoreCreateMutex();
     }
-    const int found_rc = ipro_ai_store_open(&s_slot, &found);
+    const int found_rc = model_find(&found);
     s_found = found;
     if (!s_lock || found_rc != 0 || found.state == IPRO_AI_SLOT_NONE) {
         IPRO_LOGE(LOG_TAG, "no voiceprint model: %s - deploy one, or flash model_b.spkb with --mfg",
@@ -199,10 +225,15 @@ int spk_model_init(void)
     }
     const uint8_t *blob = found.data;
     const uint32_t room = found.bytes;
+#ifdef REEF_VOICE_BUILTIN
+    IPRO_LOGI(LOG_TAG, "model linked into the firmware, %lu B, CRC %08lx", (unsigned long)found.bytes,
+              (unsigned long)found.crc);
+#else
     if (found.state == IPRO_AI_SLOT_COMMITTED) {
         IPRO_LOGI(LOG_TAG, "store: install #%lu, CRC %08lx checked", (unsigned long)found.seq,
                   (unsigned long)found.crc);
     }
+#endif
     memcpy(&s_h, blob, sizeof(s_h));
     s_h.name[sizeof(s_h.name) - 1] = 0;
     if (!header_ok(&s_h, room)) {
@@ -210,7 +241,7 @@ int spk_model_init(void)
     }
     const uint32_t crc = utils_crc32(blob + SPKB_HDR, s_h.total - SPKB_HDR);
     if (crc != s_h.crc) {
-        IPRO_LOGE(LOG_TAG, "SPKB crc %08lx, header says %08lx - reflash the model",
+        IPRO_LOGE(LOG_TAG, "SPKB crc %08lx, header says %08lx - reflash the model (or the firmware it is linked into)",
                   (unsigned long)crc, (unsigned long)s_h.crc);
         return -1;
     }

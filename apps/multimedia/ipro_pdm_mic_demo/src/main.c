@@ -278,7 +278,7 @@ static int pdm_hw_init(void)
  * the NPU work buffer) and keeps ~2 MB, so with a model in 'mfg' the 240 s ring
  * (7.5 MB of the ~7.6 MB PSRAM heap) no longer fits and a shorter one is used.
  * Allocated the other way round, the 240 s ring always fit and the model never
- * loaded (tracker/ipro7#436, Reef 2026-11-26: 90 s fits beside the model).
+ * loaded (Reef 2026-11-26: 90 s fits beside the model).
  */
 static const uint16_t s_rec_ring_seconds[] = { REC_BUF_SECONDS, 120, 90, 60, 30 };
 

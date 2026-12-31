@@ -29,7 +29,7 @@
  * PWM_INT_Type starts at PWM_INT_CH0L = 1, but the interrupt status, mask and
  * clear bits start at PWM_CH0L_INT_POS = 0. Every conversion from one to the
  * other goes through PWM_INT_BIT(), so the callback table, the dispatcher and
- * mask/clear/status all use the same slot (tracker/ipro7#434).
+ * mask/clear/status all use the same slot.
  */
 #define PWM_INT_BIT(intType) ((uint32_t)(intType) - (uint32_t)PWM_INT_CH0L)
 #define PWM_INT_SRC_NUM      (PWM_INT_BIT(PWM_INT_REPT) + 1U)

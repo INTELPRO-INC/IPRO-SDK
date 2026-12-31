@@ -48,6 +48,10 @@ if(CONFIG_THREAD_RADIO_SPINEL)
     target_compile_options(openthread_port PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-use-cxa-atexit>)
 else()
     __component_add_sources(src/ot_radio_ieee802154.c src/ot_radio_csl.c)
+    # receiver watchdog: re-initialise a radio that transmits but hears nothing
+    if(CONFIG_OT_RX_WATCHDOG)
+        __component_add_sources(src/ot_rx_watchdog_core.c src/ot_rx_watchdog.c)
+    endif()
 endif()
 
 if(NOT CONFIG_OPENTHREAD_RADIO AND NOT CONFIG_THREAD_RADIO_SPINEL

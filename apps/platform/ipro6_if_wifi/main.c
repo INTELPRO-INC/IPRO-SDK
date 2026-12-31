@@ -88,6 +88,10 @@ IPRO_EVENT_DECLARE_BASE(WIFI_EVENT);
 #include "usbd_core.h"
 #endif
 
+#ifdef CONFIG_IF_WIFI_LPKA_MQTT
+#include "lpka.h"
+#endif
+
 /* Platform common */
 #include "platform_common.h"
 
@@ -109,6 +113,9 @@ IPRO_EVENT_DECLARE_BASE(WIFI_EVENT);
 #ifdef CONFIG_DEMO_LOWPOWER
 #include "lp_demo.h"
 #include "drv_hbn.h"   /* HBN_BASE, HBN_RSV0_OFFSET */
+#elif defined(CONFIG_IF_WIFI_LPKA_LPFW)
+#include "lp_demo.h"   /* ipro6_demo lowpower */
+#include "drv_hbn.h"
 #endif
 
 #ifdef CONFIG_RNM_OTA
@@ -263,6 +270,9 @@ void __attribute__((weak)) vApplicationIdleHook(void)
 #ifdef CONFIG_DEMO_LOWPOWER
     /* Enters PDS when `lp auto on` was issued; no-op otherwise. */
     lp_demo_idle();
+#elif defined(CONFIG_IF_WIFI_LPKA_LPFW)
+    /* Replays tickless oversleep into the kernel clock. */
+    lp_tickless_tick_catchup();
 #else
     /*empty*/
 #endif
@@ -804,6 +814,9 @@ static void wifi_event_handler(const ipro_event_t *event, void *user_data)
         case CODE_WIFI_ON_GOT_IP:
             printf("[APP] [EVT] CODE_WIFI_ON_GOT_IP\r\n");
             printf("[SYS] Memory left is %d Bytes\r\n", xPortGetFreeHeapSize());
+#ifdef CONFIG_IF_WIFI_LPKA_MQTT
+            lpka_mqtt_start();
+#endif
             break;
         case CODE_WIFI_ON_DISCONNECT:
             printf("[APP] [EVT] CODE_WIFI_ON_DISCONNECT\r\n");
@@ -911,6 +924,9 @@ int main(void)
      * this, if the staged LP firmware ever crashes, reset would fast-wake back
      * into it -> crash loop. */
     *(volatile uint32_t *)(HBN_BASE + HBN_RSV0_OFFSET) = 0;
+#elif defined(CONFIG_IF_WIFI_LPKA_LPFW)
+    /* A hardware reset cold-boots, never fast-wakes into the LP image. */
+    *(volatile uint32_t *)(HBN_BASE + HBN_RSV0_OFFSET) = 0;
 #endif
 
     platform_init(0);
@@ -955,6 +971,8 @@ int main(void)
 #ifdef CONFIG_DEMO_LOWPOWER
     /* Stage the lp_fw image + bring up the hal_lp framework before the scheduler
      * so the `lp` command and idle auto-PDS are ready. */
+    lp_demo_app_init();
+#elif defined(CONFIG_IF_WIFI_LPKA_LPFW)
     lp_demo_app_init();
 #endif
 

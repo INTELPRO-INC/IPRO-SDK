@@ -303,6 +303,27 @@ ipro_pm_mode_t ipro_pm_allowed_mode(void)
     return mode;
 }
 
+/* Ticks until the earliest timed hold (ipro_pm_hold_for_ms) runs out; 0 when there is none.
+ * A timed hold ends without an event: the idle task has to look again when it does, or a
+ * system whose tasks all wait without a timeout stays at the depth the hold allowed (seen with
+ * the console's hold: a character typed, and no PDS until the next interrupt, minutes later). */
+TickType_t pm_core_hold_ticks_left(void)
+{
+    TickType_t now = xTaskGetTickCount();
+    TickType_t best = 0U;
+
+    for (uint8_t i = 0U; i < s_nb_reasons; i++) {
+        TickType_t until = s_reasons[i].until;
+        TickType_t left = (TickType_t)(until - now);
+
+        if ((s_reasons[i].count == 0U) && (until != 0U) && (left != 0U) && (left < (portMAX_DELAY / 2U)) &&
+            ((best == 0U) || (left < best))) {
+            best = left;
+        }
+    }
+    return best;
+}
+
 uint32_t pm_core_reasons_dump(pm_reason_view_t *out, uint32_t max)
 {
     uint32_t n = 0U;

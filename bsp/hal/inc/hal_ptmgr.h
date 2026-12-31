@@ -72,7 +72,12 @@ typedef struct {
     uint32_t crc32;                         /*!< Partition entries crc32 */
 }PtTable_Stuff_Config;
 
-#if defined(CONFIG_IPRO6)
+#if defined(CONFIG_IPRO6) && defined(CONFIG_IPRO_PQC_FW)
+/* ipro6 PQC layout: boot2 96K @0x0, PT0 @0x18000, PT1 @0x19000,
+ * FW @0x1A000. Must match partition_cfg_2M_pqc.toml of ipro_boot2. */
+#define PT_TABLE0_ADDRESS                               0x18000
+#define PT_TABLE1_ADDRESS                               0x19000
+#elif defined(CONFIG_IPRO6)
 /* ipro6 72K-boot2 layout: bootheader 8K @0x0, boot2 code 64K @0x2000,
  * PT0 @0x12000, PT1 @0x13000, FW @0x14000. Must match boot2's
  * ipro6_flash.ld and the flash tool's partition_cfg_*.toml. */

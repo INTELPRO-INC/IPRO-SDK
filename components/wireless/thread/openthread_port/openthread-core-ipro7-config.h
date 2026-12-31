@@ -203,6 +203,13 @@
 #define OPENTHREAD_CONFIG_MLE_ATTACH_BACKOFF_JITTER_INTERVAL CONFIG_OPENTHREAD_ATTACH_BACKOFF_JITTER_MS
 #endif
 
+/* Child ID Response wait (OT 1250 ms). A parent that rewrites the child's
+ * settings record on flash before answering can take ~1.3 s; devices that
+ * attach to such a parent set a longer wait. */
+#ifdef CONFIG_OPENTHREAD_CHILD_ID_RESPONSE_TIMEOUT_MS
+#define OPENTHREAD_CONFIG_MLE_CHILD_ID_RESPONSE_TIMEOUT CONFIG_OPENTHREAD_CHILD_ID_RESPONSE_TIMEOUT_MS
+#endif
+
 /**
  * MAC Configuration
  * Note: These may be defined by CMake via ot_option(), so use #ifndef guards
@@ -311,6 +318,14 @@
 #else
 #define OPENTHREAD_CONFIG_COMMISSIONER_ENABLE 0
 #endif
+#endif
+
+/* Joiner entries the native Commissioner holds at once (OpenThread default 2).
+ * Each entry is ~60 B of RAM; the fall gateway's engineering build raises it so
+ * a batch of tags can have their windows open together. */
+#if defined(CONFIG_OPENTHREAD_COMMISSIONER_MAX_JOINER_ENTRIES) && \
+    !defined(OPENTHREAD_CONFIG_COMMISSIONER_MAX_JOINER_ENTRIES)
+#define OPENTHREAD_CONFIG_COMMISSIONER_MAX_JOINER_ENTRIES CONFIG_OPENTHREAD_COMMISSIONER_MAX_JOINER_ENTRIES
 #endif
 
 #ifndef OPENTHREAD_CONFIG_JOINER_ENABLE

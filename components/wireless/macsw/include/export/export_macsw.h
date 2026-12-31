@@ -764,5 +764,81 @@ int macsw_rc_snapshot_get(uint16_t sta_idx, struct macsw_rc_snapshot *out);
 int macsw_local_he_capa_set(int enable);
 int macsw_local_he_capa_get(void);
 
+/* Individual TWT requester (STA). Present only with NX_TWT; every call
+ * returns -1 otherwise. TWT task replies reach the host with these ids. */
+#define MACSW_TWT_SETUP_CFM_ID     (KE_FIRST_MSG(TASK_TWT) + 1)
+#define MACSW_TWT_SETUP_IND_ID     (KE_FIRST_MSG(TASK_TWT) + 2)
+#define MACSW_TWT_TEARDOWN_CFM_ID  (KE_FIRST_MSG(TASK_TWT) + 4)
+#define MACSW_TWT_SP_IND_ID        (KE_FIRST_MSG(TASK_TWT) + 5)
+
+/* Setup request. target_tsf 0: peer TSF + 250 ms (macsw default). */
+struct macsw_twt_req
+{
+    uint8_t  setup_cmd;      /* 1 Suggest, 2 Demand */
+    uint8_t  unannounced;
+    uint8_t  trigger;
+    uint8_t  wake_int_exp;
+    uint16_t wake_int_mant;
+    uint8_t  min_wake_dur;   /* 256 us units */
+    uint64_t target_tsf;     /* peer TSF, us */
+    uint8_t  no_rx_ba;       /* refuse RX Block Ack while agreed */
+    uint8_t  ext_sched;      /* host schedules the SPs, no macsw SP timer */
+};
+
+/* Peer answer to a setup request (TWT_SETUP_IND). */
+struct macsw_twt_result
+{
+    uint8_t  resp_type;      /* setup command of the reply: 4 Accept,
+                              * 5 Alternate, 6 Dictate, 7 Reject */
+    uint8_t  flow_id;
+    uint8_t  dialog_token;
+    uint8_t  unannounced;
+    uint8_t  trigger;
+    uint8_t  implicit;
+    uint8_t  wake_int_exp;
+    uint8_t  min_wake_dur;
+    uint8_t  wake_dur_unit;  /* 0: 256 us, 1: TU */
+    uint16_t wake_int_mant;
+    uint64_t target_tsf;
+};
+
+int macsw_twt_supported(void);
+/* 1/0: AP HE MAC capa TWT Responder bit, 0 if the AP has no HE. */
+int macsw_twt_ap_responder(uint8_t vif_idx);
+/* Current peer TSF (local TSF + offset) and the AP beacon interval in
+ * us, 0 on success (-1 before the first beacon of the association). */
+int macsw_twt_peer_tsf(uint8_t vif_idx, uint64_t *tsf, uint32_t *bcn_int_us);
+int macsw_twt_setup(uint8_t vif_idx, const struct macsw_twt_req *req);
+int macsw_twt_teardown(uint8_t vif_idx, uint8_t flow_id, int all);
+/* One more TWT Teardown frame to the AP; the local flows are left as
+ * they are (repeat of a teardown already done). */
+int macsw_twt_teardown_frame(uint8_t vif_idx, uint8_t flow_id, int all);
+/* TWT Teardown frame TX counters: requested, skipped (test hook), no
+ * TX frame, pushed, ACKed, not ACKed or dropped unsent, last status. */
+struct macsw_twt_td_stats
+{
+    uint32_t req;
+    uint32_t skipped;
+    uint32_t nofrm;
+    uint32_t pushed;
+    uint32_t acked;
+    uint32_t failed;
+    uint32_t last_status;
+};
+/* Copy of the counters; -1 without TWT support. */
+int macsw_twt_td_stats(struct macsw_twt_td_stats *out);
+/* Clears the beacon-loss count of every active STA VIF. */
+void macsw_bcnloss_link_ok(void);
+/* Test hook: the next n Teardown frames are not sent (the local flows
+ * are still deleted); -1 without TWT support. */
+int macsw_twt_td_skip(uint32_t n);
+/* A DTIM TBTT of the AP in peer TSF and the DTIM period, from the
+ * last beacon; -1 before the first beacon with a TIM. */
+int macsw_twt_peer_dtim(uint8_t vif_idx, uint64_t *dtim_tbtt, uint8_t *period);
+int macsw_twt_setup_ind_decode(const void *param, struct macsw_twt_result *out);
+int macsw_twt_setup_cfm_decode(const void *param, uint8_t *status,
+                               uint8_t *dialog_token);
+int macsw_twt_sp_ind_decode(const void *param, uint8_t *flow_id, int *active);
+
 #include "export_enum.h"
 #endif

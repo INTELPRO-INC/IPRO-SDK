@@ -112,6 +112,46 @@ config OT_HEARTBEAT_MS
         a missed notification.  Each heartbeat is an RTOS deadline that ends
         a deep-sleep window: low-power builds use a long one (e.g. 30000).
 
+config OT_RX_WATCHDOG
+    bool "Receiver watchdog (re-initialise a radio that only transmits)"
+    default n
+    help
+        Compare the MAC transmit count with received unicast frames and
+        acknowledged transmissions (broadcasts do not count). A window with enough transmissions and nothing
+        received re-initialises the radio (full RF calibration, MAC reset);
+        if the radio had received earlier in this boot and it stays deaf for
+        OT_RX_WATCHDOG_REBOOT_WINDOWS windows, reboot through
+        ot_rx_watchdog_reboot(). The application
+        calls ot_rx_watchdog_tick() about once a second.
+
+config OT_RX_WATCHDOG_WINDOW_S
+    int "Receiver watchdog window (s)"
+    depends on OT_RX_WATCHDOG
+    range 10 3600
+    default 60
+
+config OT_RX_WATCHDOG_MIN_TX
+    int "Transmissions a window needs to be judged"
+    depends on OT_RX_WATCHDOG
+    range 1 1000
+    default 4
+
+config OT_RX_WATCHDOG_REBOOT_WINDOWS
+    int "Consecutive deaf windows before a reboot"
+    depends on OT_RX_WATCHDOG
+    range 2 1000
+    default 5
+    help
+        Only when the radio had received earlier in this boot. Long enough
+        that a parent outage (gateway restart) does not reboot healthy
+        devices that cannot hear anything meanwhile.
+
+config OT_RX_WATCHDOG_RETRY_WINDOWS
+    int "Nothing received since boot: re-initialise every N deaf windows"
+    depends on OT_RX_WATCHDOG
+    range 1 1000
+    default 5
+
 config IPRO_PM_THREAD
     bool "Platform PDS between radio activity (ipro_pm)"
     default n

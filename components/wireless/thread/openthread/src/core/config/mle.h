@@ -351,4 +351,17 @@
  * @}
  */
 
+/**
+ * @def OPENTHREAD_CONFIG_MLE_CHILD_ID_RESPONSE_TIMEOUT
+ *
+ * How long (ms) an attaching device waits for the Child ID Response after its
+ * Child ID Request. IPRO: a parent that first removes and then re-stores the
+ * child's settings record on its flash answered after ~1.33 s
+ * (2026-11-23), past the 1250 ms default, so a router re-joining with the same
+ * extended address never attached. Upstream value by default.
+ */
+#ifndef OPENTHREAD_CONFIG_MLE_CHILD_ID_RESPONSE_TIMEOUT
+#define OPENTHREAD_CONFIG_MLE_CHILD_ID_RESPONSE_TIMEOUT 1250
+#endif
+
 #endif // CONFIG_MLE_H_

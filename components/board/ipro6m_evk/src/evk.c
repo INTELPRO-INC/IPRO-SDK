@@ -86,7 +86,7 @@ int evk_begin(void)
     }
     if (evk_info_read(&info) == 0 && !evk_info_is_ipro6m(&info)) {
         printf("[evk] eFuse device_info reads %s, not QFN56: GLB_GPIO_Write() refuses some pads on this chip "
-               "(the board library does not depend on it; see tracker/ipro6#75)\r\n",
+               "(the board library does not depend on it)\r\n",
                evk_info_package_name(info.device_info));
     }
     evk_led_init();

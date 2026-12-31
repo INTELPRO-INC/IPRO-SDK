@@ -306,3 +306,105 @@ config IF_WIFI_AUTO_START
 
       The shell commands stay, and become no-ops once this has run. Say n
       to keep the device sitting at a bare shell after reset.
+
+config IF_WIFI_LPKA
+    bool "Keep a TCP session for the host while it sleeps (SDIO)"
+    default n
+    depends on COMPONENTS_SDIOWIFI_ENABLE && DHCP_IN_EMB
+    help
+      The host sends RNM USER_EXT "LPKA SLEEP <ip> <port> <wake_s>"
+      before it suspends. The device marks the host absent, opens a TCP
+      session to <ip>:<port> on its own lwIP stack (same IP as the host),
+      asks the server for a wake in <wake_s> seconds ("REQ"), and enters
+      Wi-Fi power save. When the server sends "wakeup" the device drives
+      SDIO DAT1 (GPIO15) low for a short pulse, puts the pad back to SDIO
+      and closes the session. The association is kept throughout.
+
+config IF_WIFI_LPKA_MQTT
+    bool "Wake the host from an AWS IoT MQTT message"
+    default n
+    depends on IF_WIFI_LPKA && CLOUD_MQTT && COMPONENTS_FREERTOS_POSIX_ENABLE
+    help
+      After the device lwIP gets its address, sets the clock by SNTP,
+      connects to AWS IoT Core with mutual TLS as the thing in
+      cloud_aws_dev_creds.h (git-ignored), and subscribes to
+      <prefix>/<thing>/wake. A wake message pulses SDIO DAT1 (GPIO15)
+      and is answered on <prefix>/<thing>/status. Replies from TCP port
+      8883 stay on the device; DNS and SNTP replies go to both stacks.
+      Builds mbedTLS with the AWS-only config in mqtt_tls/.
+
+config IF_WIFI_LPKA_MQTT_PREFIX
+    string "Topic prefix"
+    default "ipro-lpka"
+    depends on IF_WIFI_LPKA_MQTT
+
+config IF_WIFI_LPKA_MQTT_KEEPALIVE
+    int "MQTT keepalive (s)"
+    default 240
+    range 30 1200
+    depends on IF_WIFI_LPKA_MQTT
+
+config IF_WIFI_LPKA_LPFW
+    bool "Hold the MQTT session in DTIM PDS (lp_fw) while the host sleeps"
+    default n
+    depends on IF_WIFI_LPKA_MQTT && IPRO6 && HAL_LP && LWIP_LP
+    help
+      During an "LPKA MQTT" sleep the device parks in tickless DTIM PDS
+      with the lp_fw blob (ipro6_demo lowpower, lp_tickless_park()) instead
+      of Wi-Fi power save. It wakes for the MQTT keepalive and for any
+      frame from TCP port 8883; a wake message pulses SDIO DAT1. The SDIO
+      keep-ready task is suspended while the host is absent.
+
+config IF_WIFI_LPKA_HOLD
+    int "Host frames held between a DAT1 wake and the host's return"
+    default 0
+    range 0 16
+    depends on IF_WIFI_LPKA_MQTT
+    help
+      0 = off. Otherwise up to this many unicast STA frames for the host
+      that arrive during an "LPKA MQTT" sleep are kept instead of dropped and
+      passed up when the host reports ready. A frame is dropped after
+      3 s, so only the ones just before and after a wake reach the host.
+
+config IF_WIFI_LPKA_HOST_KA
+    int "DAT1 wake for the host's own keepalive (s)"
+    default 0
+    range 0 3600
+    depends on IF_WIFI_LPKA_LPFW
+    help
+      0 = off. Otherwise an "LPKA MQTT" sleep ends with a DAT1 pulse after
+      this many seconds, so the host can refresh its own connections (a
+      KVS signaling websocket is closed after 600 s idle) and sleep again.
+      The "LPKA" status line gives the count of these wakes as a 4th field.
+
+config IF_WIFI_LPKA_PARK_DELAY
+    int "Wait from an \"LPKA MQTT\" sleep request to the first DTIM park (ms)"
+    default 3000
+    range 100 10000
+    depends on IF_WIFI_LPKA_LPFW
+    help
+      The radio stays fully on for this long after the host asks for the
+      sleep, so the host can finish its suspend. It must cover the host's
+      time from the sleep request to its PDS entry.
+
+config IF_WIFI_LPKA_WAKE_RETRY
+    int "DAT1 resends while the host does not come back from a wake"
+    default 0
+    range 0 10
+    depends on IF_WIFI_LPKA_MQTT
+    help
+      0 = off. Otherwise, after an "LPKA MQTT" wake, DAT1 is pulsed again
+      each second until the host reports ready, at most this many times.
+      A pulse can be lost while the host is still entering suspend.
+
+config IF_WIFI_LPKA_MARK
+    bool "Console marker bytes at the SDIO DAT1 wake edges"
+    default n
+    depends on IF_WIFI_LPKA && IPRO6
+    help
+      The DAT1 wake pulse writes 0x01 to the console UART together with
+      the falling edge and 0x02 with the rising edge, after the TX FIFO
+      is empty, with interrupts off, then "F<us> R<us>" (mtimer) and
+      1 s of 0x04 witness bytes, each followed by "C<us>": a host reader
+      maps the device clock onto its own. "lpkamark <n> <ms>" sends <n>
+      witness bytes.

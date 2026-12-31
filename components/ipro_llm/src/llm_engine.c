@@ -241,7 +241,9 @@ static int parse_tokenizer(const span_t *s, const llm_cfg_t *c, llm_tok_t *t, ui
     t->max_piece_bytes = llm_rd16(s->p + 4);
     const uint32_t text_len = llm_rd16(s->p + 6), n = t->n_pieces;
     const size_t need = 8u + 2u * (n + 1u) + 2u * n + text_len;
-    if (n != c->vocab || need > s->len || (uint32_t)t->byte_base + 256u > n) {
+    /* byte_base LLM_WORD_PIECES: a syllable vocabulary, no byte pieces (llm_tok.c) */
+    if (n != c->vocab || need > s->len
+        || (t->byte_base != LLM_WORD_PIECES && (uint32_t)t->byte_base + 256u > n)) {
         return IPRO_LLM_E_BLOB;
     }
     t->offsets = s->p + 8;

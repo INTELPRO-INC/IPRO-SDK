@@ -21,12 +21,12 @@
 #include "drv_dbi.h"
 #include "drv_dma.h"
 #include "drv_glb.h"
+#include "drv_glb_gpio.h"
 
 #define ILI9341_DBI_DMA_ID    DMA0_ID
 #define ILI9341_DBI_DMA_INDEX DMA0_CH0_INDEX
 #define GLB_GPIO_CFG_ADDR(p)  (GLB_BASE + 0x8C4 + 4 * (uint32_t)(p))
 #define GLB_GPIO_CFG_OE       (1u << 6)
-#define GLB_GPIO_CFG_O        (1u << 24) /* output level in normal (mode 0) output */
 
 typedef void (*ili9341_dbi_callback)(void);
 static volatile ili9341_dbi_callback ili9341_dbi_async_callback = NULL;
@@ -118,21 +118,19 @@ void ili9341_dbi_config_clk(uint8_t cpha, uint8_t cpol)
     s_cpol = cpol ? 1 : 0;
 }
 
-/* Plain GPIO output with the level in the pad's own output bit. Not gpio_set_mode()/gpio_write():
- * GLB_GPIO_Write() refuses pins that GLB_GPIO_Pad_LeadOut_Sts() calls not bonded out, and it decides
- * the package from eFuse device_info (EF_WIFI_MAC_HIGH bits 22-23). Unburnt on this IPRO6M sample
- * (0x3000C018 = 0x00001301) it reads as QFN40, which has no GPIO4-9 / 18-19 / 23-26, so
- * gpio_write(9 or 24) silently does nothing (seen 2026-11-25 and 11-26). */
+/* Plain GPIO output through the SDK HAL. GLB_GPIO_Write() refuses pads that the package in eFuse
+ * device_info (EF_WIFI_MAC_HIGH bits 22-23) does not bond out. An IPRO6M whose device_info is unburnt
+ * reads as QFN40, which has no GPIO4-9 / 18-19 / 23-26, so the reset (GPIO9) and backlight (GPIO24)
+ * writes would be dropped: such a sample needs device_info QFN56 burned first.
+ * Production parts get it at SLT. */
 static void ili9341_dbi_pad_out(uint8_t pin, int level)
 {
-    GLB_GPIO_Cfg_Type cfg = {
-        .gpioPin = pin, .gpioFun = GPIO_FUN_GPIO, .gpioMode = GPIO_MODE_OUTPUT, .pullType = GPIO_PULL_NONE,
-        .drive = 0, .smtCtrl = 1, .outputMode = 0,
-    };
-    GLB_GPIO_Init(&cfg);
-    uint32_t v = readl(GLB_GPIO_CFG_ADDR(pin));
-    v = level ? (v | GLB_GPIO_CFG_O) : (v & ~GLB_GPIO_CFG_O);
-    writel(v, GLB_GPIO_CFG_ADDR(pin));
+    if (GLB_GPIO_Pad_LeadOut_Sts(pin) != SET) {
+        printf("[ILI9341] GPIO%u is not bonded out for package type %u, the write is dropped: "
+               "burn eFuse device_info to QFN56 (efuse_devinfo)\r\n", (unsigned)pin, (unsigned)GLB_Get_Package_Type());
+    }
+    gpio_set_mode(pin, GPIO_OUTPUT_MODE);
+    gpio_write(pin, level ? 1 : 0);
 }
 
 void ili9341_dbi_backlight(int on)
@@ -262,9 +260,7 @@ int ili9341_dbi_init(void)
 
 static inline void bb_pin(uint8_t pin, int level)
 {
-    uint32_t a = GLB_GPIO_CFG_ADDR(pin);
-    uint32_t v = readl(a);
-    writel(level ? (v | GLB_GPIO_CFG_O) : (v & ~GLB_GPIO_CFG_O), a);
+    gpio_write(pin, level ? 1 : 0);
 }
 
 static void bb_byte(uint8_t b)

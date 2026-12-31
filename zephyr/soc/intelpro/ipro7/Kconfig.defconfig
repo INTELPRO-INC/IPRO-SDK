@@ -6,7 +6,7 @@ if SOC_SERIES_IPRO7
 config KERNEL_ENTRY
 	default "__ipro7_start"
 
-# Nuclei private systimer: XCLK (32 MHz) / 16 = 2 MHz RTC clock sampled on
+# Private systimer: XCLK (32 MHz) / 16 = 2 MHz RTC clock sampled on
 # both edges -> mtime counts at 4 MHz (SOC_TIMER_FREQ in bsp/.../ipro7.h).
 config SYS_CLOCK_HW_CYCLES_PER_SEC
 	default 4000000
@@ -18,7 +18,7 @@ config SYS_CLOCK_TICKS_PER_SEC
 config NUM_IRQS
 	default 83
 
-# mcause exception code field is 12 bits on Nuclei cores.
+# mcause exception code field is 12 bits on this core.
 config RISCV_MCAUSE_EXCEPTION_MASK
 	default 0xFFF
 

@@ -58,6 +58,15 @@ else()
 endif()
 
 # ----------------------------------------------------------------------------
+# GATT profiles on the host
+# ----------------------------------------------------------------------------
+if(CONFIG_BT_ATVV_SERVER)
+    if(CONFIG_BLE_HOST_DISABLE OR NOT CONFIG_BT_HOST_IPRO_V44)
+        message(FATAL_ERROR "[bluetooth] CONFIG_BT_ATVV_SERVER needs the Zephyr host (CONFIG_BT_HOST_IPRO_V44=y)")
+    endif()
+endif()
+
+# ----------------------------------------------------------------------------
 # BLE Mesh Support
 # ----------------------------------------------------------------------------
 if(CONFIG_BT_MESH)

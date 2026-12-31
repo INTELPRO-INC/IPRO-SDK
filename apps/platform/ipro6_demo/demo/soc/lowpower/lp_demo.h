@@ -169,6 +169,13 @@ uint32_t lp_tickless_cgen_idle_skips(void);
 uint32_t lp_tickless_ka_phase(uint32_t beacons);
 uint32_t lp_tickless_ka_phase_defers(void);
 int lp_tickless_ka_last_ack(void);
+#ifdef CONFIG_WIFI_TWT_REQ
+/* AP TSF now from the blob beacon anchor; -1 without an anchor */
+int lp_demo_peer_tsf_now(uint64_t *tsf, uint64_t *anchor_tsf, uint32_t *age_ms);
+uint8_t lp_demo_get_dtim_num(void);
+/* 1 while the tickless standby is armed */
+int lp_tickless_armed(void);
+#endif
 
 /**
  * @brief Check if auto PDS is enabled

@@ -819,17 +819,187 @@ void pm_ldo11_rt_set(uint8_t sel)
 #endif
 }
 
+/* LDO11 SOC [19:16] / RT [27:24] codes in HBN_GLB: 0.60 + 0.05 * code V. */
+#define PM_LDO11_CODE_1V00  8u
+#define PM_LDO11_CODE_1V05  9u
+#define PM_LDO11_CODE_1V10  10u   /* silicon default */
+#define PM_HBN_GLB_ADDR     0x3008F030u
+
+#if defined(IPRO6) && defined(CONFIG_LP_EXT_DCDC_EN_GPIO)
+#define PM_EXT_DCDC_GPIO    1
+#define PM_EXT_DCDC_PIN     ((uint32_t)CONFIG_LP_EXT_DCDC_EN_PIN)
+/* EA8103 has an internal soft start with no time in its datasheet; 2 ms is
+ * several times what a 10 uF output needs. Measure DVDD11 to shorten it. */
+#define PM_EXT_DCDC_START_MS 2u
+
+#ifdef CONFIG_LP_EXT_DCDC_PDS_KEEP
+static uint8_t s_ext_dcdc_pds_keep = 1;
+#else
+static uint8_t s_ext_dcdc_pds_keep = 0;
+#endif
+
+static uint32_t pm_ext_dcdc_cfg_addr(void)
+{
+    return GLB_BASE + GLB_GPIO_CFG0_OFFSET + (PM_EXT_DCDC_PIN << 2);
+}
+
+/* Plain GPIO output, no pulls, normal output mode (bits 30-31 = 0) so bit 24
+ * drives the pad. Written whole, not through gpio_set_mode(), which leaves
+ * outputMode uninitialised. */
+static void pm_ext_dcdc_pin_write(uint32_t level)
+{
+    uint32_t v = 0;
+
+    v = reg_set_bits(v, GLB_REG_GPIO_0_FUNC_SEL, GPIO_FUN_GPIO);
+    v = reg_set_bit(v, GLB_REG_GPIO_0_OE);
+    v = reg_set_bit(v, GLB_REG_GPIO_0_SMT);
+    if (level) {
+        v = reg_set_bit(v, GLB_REG_GPIO_0_O);
+    }
+    writel(v, pm_ext_dcdc_cfg_addr());
+}
+
+/* High only if the pad is still our GPIO output driving 1: a PDS wake or a
+ * reset puts the cfg register back to its reset value. */
+static uint8_t pm_ext_dcdc_pin_is_high(void)
+{
+    uint32_t v = readl(pm_ext_dcdc_cfg_addr());
+
+    return (reg_get_bits(v, GLB_REG_GPIO_0_FUNC_SEL) == GPIO_FUN_GPIO) &&
+           (v & GLB_REG_GPIO_0_OE_MSK) && (v & GLB_REG_GPIO_0_O_MSK);
+}
+
+static uint8_t pm_ldo11_soc_code(void)
+{
+    return (uint8_t)((readl(PM_HBN_GLB_ADDR) >> 16) & 0xFu);
+}
+
+/* Raise LDO11 SOC one code per ms up to target. Used while the core may be
+ * running on LDO11 (DCDC off or unknown), so the rail never steps 0.1 V. */
+static void pm_ldo11_soc_step_up(uint8_t target)
+{
+    uint8_t code = pm_ldo11_soc_code();
+
+    while (code < target) {
+        code++;
+        HBN_Set_Ldo11_Soc_Vout(code);
+        arch_delay_ms(1);
+    }
+}
+#endif /* PM_EXT_DCDC_GPIO */
+
+void pm_ext_dcdc_on(void)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    uint8_t was_high = pm_ext_dcdc_pin_is_high();
+
+    /* Safe floor first: if the DCDC is off the core is on LDO11 right now. */
+    pm_ldo11_soc_step_up(PM_LDO11_CODE_1V10);
+    pm_ext_dcdc_pin_write(1);
+    AON_Output_Float_DCDC18();
+    if (was_high) {
+        /* The DCDC never stopped (pad kept through PDS): it carries the core,
+         * so the LDO11 target can drop straight away, no awake time spent. */
+        HBN_Set_Ldo11_Rt_Vout(PM_LDO11_CODE_1V00);
+        HBN_Set_Ldo11_Soc_Vout(PM_LDO11_CODE_1V00);
+        return;
+    }
+    arch_delay_ms(PM_EXT_DCDC_START_MS);
+    /* The DCDC (above 1.10 V) carries the core: LDO11 below it drops out. */
+    HBN_Set_Ldo11_Rt_Vout(PM_LDO11_CODE_1V05);
+    HBN_Set_Ldo11_Soc_Vout(PM_LDO11_CODE_1V05);
+    arch_delay_ms(1);
+    HBN_Set_Ldo11_Rt_Vout(PM_LDO11_CODE_1V00);
+    HBN_Set_Ldo11_Soc_Vout(PM_LDO11_CODE_1V00);
+#endif
+}
+
+void pm_ext_dcdc_off(uint8_t rt_code)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    pm_ldo11_soc_step_up(PM_LDO11_CODE_1V10);
+    HBN_Set_Ldo11_Rt_Vout(rt_code);
+    arch_delay_ms(1);
+    pm_ext_dcdc_pin_write(0);
+#else
+    (void)rt_code;
+#endif
+}
+
+void pm_ext_dcdc_before_hbn(void)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    /* Hibernate powers the core domain down; a DCDC left on keeps feeding it.
+     * The SW POR that enters HBN resets the pad, so turn the DCDC off while
+     * the CPU still runs, and leave LDO11 SOC at 1.10 V for the cold boot. */
+    pm_ext_dcdc_off(PM_LDO11_CODE_1V10);
+#endif
+}
+
+void pm_ext_dcdc_before_pds(void)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    if (s_ext_dcdc_pds_keep && pm_ext_dcdc_pin_is_high()) {
+        /* DCDC stays on. LDO11 is off in PDS anyway (ldo11Off); SOC at 1.10 V
+         * only matters on the wake, where it keeps the core safe if the pad
+         * did not survive. No delay: the DCDC is carrying the rail. */
+        HBN_Set_Ldo11_Soc_Vout(PM_LDO11_CODE_1V10);
+    } else {
+        pm_ext_dcdc_off((uint8_t)CONFIG_LP_LDO11_RT_SEL);
+    }
+#endif
+}
+
+void pm_ext_dcdc_after_wake(void)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    pm_ext_dcdc_on();
+#endif
+}
+
+void pm_ext_dcdc_set_pds_keep(uint8_t keep)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    s_ext_dcdc_pds_keep = keep ? 1u : 0u;
+#else
+    (void)keep;
+#endif
+}
+
+int pm_ext_dcdc_get_state(uint8_t *pin, uint8_t *level, uint8_t *pds_keep,
+                          uint8_t *soc_code, uint8_t *rt_code)
+{
+#ifdef PM_EXT_DCDC_GPIO
+    uint32_t glb = readl(PM_HBN_GLB_ADDR);
+
+    *pin = (uint8_t)PM_EXT_DCDC_PIN;
+    *level = pm_ext_dcdc_pin_is_high();
+    *pds_keep = s_ext_dcdc_pds_keep;
+    *soc_code = (uint8_t)((glb >> 16) & 0xFu);
+    *rt_code = (uint8_t)((glb >> 24) & 0xFu);
+    return 0;
+#else
+    (void)pin; (void)level; (void)pds_keep; (void)soc_code; (void)rt_code;
+    return -1;
+#endif
+}
+
 void pm_ldo11_use_ext_dcdc(void)
 {
     /* LDO11 SOC [19:16] and RT [27:24] to 1.05 V, then 1.00 V, below the
-     * external 1.1 V so that rail carries the core load. */
+     * external 1.1 V so that rail carries the core load. With the GPIO
+     * enable, the DCDC is switched on first (pm_ext_dcdc_on). */
 #if defined(IPRO6)
+#ifdef PM_EXT_DCDC_GPIO
+    pm_ext_dcdc_on();
+#else
     AON_Output_Float_DCDC18();
-    HBN_Set_Ldo11_Rt_Vout(9);
-    HBN_Set_Ldo11_Soc_Vout(9);
+    HBN_Set_Ldo11_Rt_Vout(PM_LDO11_CODE_1V05);
+    HBN_Set_Ldo11_Soc_Vout(PM_LDO11_CODE_1V05);
     arch_delay_ms(1);
-    HBN_Set_Ldo11_Rt_Vout(8);
-    HBN_Set_Ldo11_Soc_Vout(8);
+    HBN_Set_Ldo11_Rt_Vout(PM_LDO11_CODE_1V00);
+    HBN_Set_Ldo11_Soc_Vout(PM_LDO11_CODE_1V00);
+#endif
 #endif
 }
 
@@ -1761,6 +1931,11 @@ void pm_pds_mode_enter(enum pm_pds_sleep_level pds_level, uint32_t sleep_time)
         .postCbFun      = NULL,
     };
 
+    /* External core DCDC (GPIO enable): set its PDS state now, before the RTC
+     * compare is armed below, so the few ms this can take never eat into a
+     * short sleep. */
+    pm_ext_dcdc_before_pds();
+
     uint32_t flash_cfg_len;
     flash_get_cfg((uint8_t **)&flash_cfg, &flash_cfg_len);
 #pragma GCC diagnostic push
@@ -2121,6 +2296,11 @@ void pm_hbn_mode_enter(enum pm_hbn_sleep_level hbn_level, uint32_t sleep_time)
     uint32_t tmpVal;
     uint32_t valLow = 0, valHigh = 0;
     uint64_t val;
+
+    /* External core DCDC (GPIO enable) off while the CPU still runs: the SW
+     * POR below resets the pad, and a DCDC left on would keep powering the
+     * core domain HBN switches off. */
+    pm_ext_dcdc_before_hbn();
 
     cpu_global_irq_disable();
 

@@ -31,6 +31,13 @@
  * Only the request goes through BPE; the engine adds <s>, <|im_start|> etc.
  * itself, so no request text can ever produce a control or slot token
  * (SentencePiece would match "<|im_end|>" typed inside the text).
+ *
+ * A syllable vocabulary (TOKN byte_base LLM_WORD_PIECES, written by
+ * export_blob.py for tools/ipro_llm/speech/syl_tokenizer.py) has no merges:
+ * the request is cut into pieces as SylTokenizer does - a run of a-z with an
+ * optional tone digit 1-5, a single digit, or any other single character,
+ * whitespace skipped - and a piece not in the vocabulary is <unk>. Unlike
+ * SylTokenizer, "<...>" is not matched as a control token, for the reason above.
  */
 #include <string.h>
 
@@ -296,11 +303,47 @@ int llm_bpe(const llm_tok_t *t, const char *text, uint16_t *ids, int max_ids)
     return out;
 }
 
+/* SylTokenizer's piece rule over normalised text; ids of the pieces, <unk> if absent. */
+static int llm_words(const llm_tok_t *t, const char *text, uint16_t *ids, int max_ids)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    const size_t n = strlen(text);
+    int out = 0;
+    for (size_t i = 0; i < n;) {
+        size_t len = 1;
+        if (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
+            i++;
+            continue;
+        }
+        if (s[i] >= 'a' && s[i] <= 'z') {
+            while (i + len < n && s[i + len] >= 'a' && s[i + len] <= 'z') {
+                len++;
+            }
+            if (i + len < n && s[i + len] >= '1' && s[i + len] <= '5') {
+                len++;
+            }
+        } else if (s[i] >= 0x80) {
+            (void)utf8_next(s + i, n - i, &len);
+        }
+        if (out >= max_ids) {
+            return IPRO_LLM_E_TOOLONG;
+        }
+        const uint16_t id = lookup(t, text + i, (uint32_t)len);
+        ids[out++] = (uint16_t)(id == LLM_NO_PIECE ? LLM_UNK_ID : id);
+        i += len;
+    }
+    return out;
+}
+
 int llm_encode_prompt(const ipro_llm_t *m, const char *text, uint16_t *ids, int max_ids)
 {
+    const bool words = m->tok.byte_base == LLM_WORD_PIECES;
     char norm[LLM_MAX_TEXT + 8];
-    const size_t ul = strlen(m->g.user_literal);
+    size_t ul = strlen(m->g.user_literal);
     memcpy(norm, m->g.user_literal, ul);
+    if (words) {                        /* "user" is a piece of its own */
+        norm[ul++] = ' ';
+    }
     if (llm_normalize_query(norm + ul, sizeof norm - ul, text) < 0) {
         return IPRO_LLM_E_TOOLONG;
     }
@@ -311,7 +354,8 @@ int llm_encode_prompt(const ipro_llm_t *m, const char *text, uint16_t *ids, int 
     for (int i = 0; i < m->g.n_prefix; i++) {
         ids[n++] = m->g.prefix[i];
     }
-    const int k = llm_bpe(&m->tok, norm, ids + n, max_ids - n - m->g.n_suffix);
+    const int k = words ? llm_words(&m->tok, norm, ids + n, max_ids - n - m->g.n_suffix)
+                        : llm_bpe(&m->tok, norm, ids + n, max_ids - n - m->g.n_suffix);
     if (k < 0) {
         return k;
     }

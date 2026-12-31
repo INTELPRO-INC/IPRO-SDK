@@ -65,6 +65,9 @@
 #include "lwip/api.h"
 #include "lwip/priv/tcp_priv.h"
 #endif
+#ifdef CONFIG_WIFI_TWT_REQ
+#include "lp_twt.h"
+#endif
 
 #if defined(CONFIG_PHY_CLI)
 /* B1 verify hook: cmd_init_do() is the ipro6_rf phyrf cold-cal entry (cli_app.c).
@@ -173,6 +176,8 @@ static void cmd_lp_help(void)
     printf("                     USB window. `lp raw stop` cancels a queued run.\r\n");
     printf("  lp raw2 <ms> [fdpr] - Minimal PDS test (f=flash d=dll p=pll r=rf)\r\n");
     printf("  lp dcdc [vsel] [en] - PDS LDO11_VOL (INERT: LDO11 is off during PDS)\r\n");
+    printf("  lp dcdcen [on|off|pds keep|pds off] - External core DCDC on its GPIO\r\n");
+    printf("                     enable (CONFIG_LP_EXT_DCDC_EN_GPIO): state / switch\r\n");
     printf("  lp hbn           - Show HBN register state\r\n");
     printf("  lp hbn <0|1> <ms>- HBN retention test (0=RAM kept,1=RAM lost; cold-boots)\r\n");
     printf("  lp clk           - Show saved sys_clk/xtal and current HW clock state\r\n");
@@ -368,6 +373,40 @@ static void cmd_lp_rtc(void)
     printf("RTC: cnt=0x%lx_%08lx (%llu us = %llu ms)\r\n",
            (unsigned long)rtc_high, (unsigned long)rtc_low,
            (unsigned long long)rtc_us, (unsigned long long)(rtc_us / 1000));
+}
+
+/* External core DCDC on a GPIO enable: show the state, switch it by hand, or
+ * pick the PDS policy, so keep-vs-off can be measured without a reflash. */
+static void cmd_lp_dcdcen(int argc, char **argv)
+{
+    uint8_t pin = 0, level = 0, keep = 0, soc = 0, rt = 0;
+
+    if (pm_ext_dcdc_get_state(&pin, &level, &keep, &soc, &rt) != 0) {
+        printf("lp dcdcen: not built (CONFIG_LP_EXT_DCDC_EN_GPIO=n)\r\n");
+        return;
+    }
+    if (argc == 3 && strcmp(argv[2], "on") == 0) {
+        pm_ext_dcdc_on();
+    } else if (argc == 3 && strcmp(argv[2], "off") == 0) {
+#ifdef CONFIG_LP_LDO11_RT_SEL
+        pm_ext_dcdc_off((uint8_t)CONFIG_LP_LDO11_RT_SEL);
+#else
+        pm_ext_dcdc_off(10u);
+#endif
+    } else if (argc == 4 && strcmp(argv[2], "pds") == 0 &&
+               (strcmp(argv[3], "keep") == 0 || strcmp(argv[3], "off") == 0)) {
+        pm_ext_dcdc_set_pds_keep(strcmp(argv[3], "keep") == 0);
+    } else if (argc != 2) {
+        printf("Usage: lp dcdcen [on|off|pds keep|pds off]\r\n");
+        return;
+    }
+    pm_ext_dcdc_get_state(&pin, &level, &keep, &soc, &rt);
+    /* LDO11 code -> mV: 600 + 50 * code */
+    printf("[LP] ext dcdc: GPIO%u %s (DCDC %s), PDS policy %s, "
+           "LDO11 SOC %u mV, RT %u mV\r\n",
+           (unsigned)pin, level ? "high" : "low", level ? "on" : "off",
+           keep ? "keep" : "off",
+           600u + 50u * (unsigned)soc, 600u + 50u * (unsigned)rt);
 }
 
 /* HBN (Hibernate) retention test. HBN is the deepest mode and does NOT
@@ -1228,6 +1267,8 @@ static int cmd_lp(int argc, char **argv)
         pm_pds_get_dcdc11_vsel(&vsel, &en);
         printf("[LP] pds dcdc11: vsel=%u (0x%02x) en=%u\r\n",
                (unsigned)vsel, (unsigned)vsel, (unsigned)en);
+    } else if (strcmp(argv[1], "dcdcen") == 0) {
+        cmd_lp_dcdcen(argc, argv);
     } else if (strcmp(argv[1], "32k") == 0) {
         /* Pick the 32 kHz source at run time so an RC-vs-XTAL A/B needs no
          * reflash. Setting it also stops the sleep paths force-selecting RC —
@@ -1797,6 +1838,10 @@ static int cmd_lp(int argc, char **argv)
                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 #else
         printf("[LP] macset: No-WiFi build\r\n");
+#endif
+#ifdef CONFIG_WIFI_TWT_REQ
+    } else if (strcmp(argv[1], "twt") == 0) {
+        return lp_twt_cli(argc - 1, argv + 1);
 #endif
     } else if (strcmp(argv[1], "tickless") == 0) {
         /* lp tickless <host> [port=3333] [delay_s=20] [dtim_ms=100]

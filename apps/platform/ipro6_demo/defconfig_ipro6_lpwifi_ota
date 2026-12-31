@@ -67,7 +67,7 @@ CONFIG_LWIP_LP=y
 CONFIG_COMPONENTS_IPERF_ENABLE=y
 # STA DHCP client (net_al_ext.c dhcp_connect/set_vif_ip in fhost/wifi_mgmr).
 CONFIG_DHCPD=y
-# wpa_supplicant crypto backend (SAE/WPA3 on LAB03 needs mbedtls ECC/bignum).
+# wpa_supplicant crypto backend (SAE/WPA3 on a test AP needs mbedtls ECC/bignum).
 CONFIG_COMPONENTS_MBEDTLS_ENABLE=y
 # ipro6_rf cli_app.c is compiled under WIFI6; its phycli_intc glue (cli_intc.c)
 # needs PHY_CLI. Also gives back `lp rfcal`/`lp rfwarm` on this build.

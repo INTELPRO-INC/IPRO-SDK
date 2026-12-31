@@ -44,6 +44,18 @@
 #include "usb_console.h"   /* mirror printf/log to the USB CDC console */
 #endif
 
+/* Optional console tap: an app built with CONFIG_NEWLIBC_CONSOLE_TAP=y gets a
+ * copy of every console byte (printf / puts / putchar) through
+ * newlibc_console_tap(), e.g. the fall gateway's engineering build keeps them
+ * in a ring for its web console. The app provides the function; it must be
+ * short and callable from any task or ISR. */
+#if defined(CONFIG_NEWLIBC_CONSOLE_TAP)
+void newlibc_console_tap(const char *s, uint32_t len);
+#define CONSOLE_TAP(s, n) newlibc_console_tap((s), (uint32_t)(n))
+#else
+#define CONSOLE_TAP(s, n) ((void)0)
+#endif
+
 #ifndef DEFAULT_UART_ID_1
 #define DEBUG_UART_ID 0
 #else
@@ -959,6 +971,7 @@ void vprint(const char *fmt, va_list argp)
 #if defined(CONFIG_DEBUG_CONSOLE_USB)
             usb_console_write(string, (uint32_t)strlen(string));  /* USB mirror (own CRLF) */
 #endif
+            CONSOLE_TAP(string, strlen(string));
             char *str = string;
             int last = 0;
             int ch;
@@ -998,6 +1011,7 @@ int puts(const char *s)
 #if defined(CONFIG_DEBUG_CONSOLE_USB)
         usb_console_write(s, (uint32_t)strlen(s));   /* USB mirror (own CRLF) */
 #endif
+        CONSOLE_TAP(s, strlen(s));
         int last = 0;
         char c;
         while ('\0' != (c = *(s++))) {
@@ -1080,6 +1094,9 @@ int putchar(int c)
 #else
 #if defined(CONFIG_DEBUG_CONSOLE_USB)
         { uint8_t b = (uint8_t)c; usb_console_write(&b, 1); }   /* USB mirror */
+#endif
+#if defined(CONFIG_NEWLIBC_CONSOLE_TAP)
+        { char b = (char)c; CONSOLE_TAP(&b, 1); }
 #endif
         uart_write(debug_uart_id, &c, 1);
 #endif

@@ -224,9 +224,26 @@ function(ipro_ble_ctlr_copy_upstream_source src dst)
     unset(_ipro_ble_ctlr_src_text)
 endfunction()
 
+# GNU patch is on PATH on macOS and Linux. Windows has none there, but Git for
+# Windows ships one in usr/bin next to its cmd/git.exe.
+if(NOT IPRO_BLE_CTLR_PATCH)
+    find_package(Git QUIET)
+    set(_ipro_ble_ctlr_patch_hints)
+    if(GIT_EXECUTABLE)
+        get_filename_component(_ipro_ble_ctlr_git_dir "${GIT_EXECUTABLE}" DIRECTORY)
+        list(APPEND _ipro_ble_ctlr_patch_hints "${_ipro_ble_ctlr_git_dir}/../usr/bin")
+    endif()
+    find_program(IPRO_BLE_CTLR_PATCH patch HINTS ${_ipro_ble_ctlr_patch_hints})
+    if(NOT IPRO_BLE_CTLR_PATCH)
+        message(FATAL_ERROR
+            "[ipro_ble_controller] GNU patch not found; the source build applies "
+            "patches/*.patch with it (Windows: install Git for Windows)")
+    endif()
+endif()
+
 function(ipro_ble_ctlr_apply_file_patch target patch_file label)
     execute_process(
-        COMMAND patch --batch --silent ${target} ${patch_file}
+        COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${target} ${patch_file}
         RESULT_VARIABLE _ipro_ble_ctlr_patch_result
         OUTPUT_VARIABLE _ipro_ble_ctlr_patch_output
         ERROR_VARIABLE _ipro_ble_ctlr_patch_error)
@@ -299,7 +316,7 @@ configure_file(
     ${IPRO_BLE_CTLR_RWIP_CONFIG}
     COPYONLY)
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_CONFIG}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_CONFIG}
             ${IPRO_BLE_CTLR_ROOT}/patches/0018-size-ecc-heap-for-dhkey-table.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_ECC_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_ECC_PATCH_OUTPUT
@@ -310,7 +327,7 @@ if(NOT IPRO_BLE_CTLR_ECC_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_ECC_PATCH_OUTPUT}${IPRO_BLE_CTLR_ECC_PATCH_ERROR}")
 endif()
 execute_process(
-COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLC_LLCP_SRC}
+COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLC_LLCP_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0017-reject-unconfigured-llcp-opcode.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_LLCP_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_LLCP_PATCH_OUTPUT
@@ -321,7 +338,7 @@ if(NOT IPRO_BLE_CTLR_LLCP_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_LLCP_PATCH_OUTPUT}${IPRO_BLE_CTLR_LLCP_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent -i ${IPRO_BLE_CTLR_ROOT}/patches/0052-ipro7-llcp-live-diagnostics.patch
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent -i ${IPRO_BLE_CTLR_ROOT}/patches/0052-ipro7-llcp-live-diagnostics.patch
     WORKING_DIRECTORY ${IPRO_BLE_CTLR_PATCHED_DIR}
     RESULT_VARIABLE IPRO_BLE_CTLR_LLCP_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_LLCP_DIAG_PATCH_OUTPUT
@@ -332,7 +349,7 @@ if(NOT IPRO_BLE_CTLR_LLCP_DIAG_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_LLCP_DIAG_PATCH_OUTPUT}${IPRO_BLE_CTLR_LLCP_DIAG_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLC_DL_UPD_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLC_DL_UPD_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0019-bound-uncoded-dle-effective-time.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_DLE_TIME_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_DLE_TIME_PATCH_OUTPUT
@@ -343,7 +360,7 @@ if(NOT IPRO_BLE_CTLR_DLE_TIME_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_DLE_TIME_PATCH_OUTPUT}${IPRO_BLE_CTLR_DLE_TIME_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLM_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLM_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0053-ipro7-onchip-hci-conservative-local-features.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_LLM_FEATURE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_LLM_FEATURE_PATCH_OUTPUT
@@ -354,7 +371,7 @@ if(NOT IPRO_BLE_CTLR_LLM_FEATURE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_LLM_FEATURE_PATCH_OUTPUT}${IPRO_BLE_CTLR_LLM_FEATURE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_SCH_ARB_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_SCH_ARB_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0021-ipro7-expose-next-arbiter-slack.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_ARB_SLACK_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_ARB_SLACK_PATCH_OUTPUT
@@ -369,7 +386,7 @@ ipro_ble_ctlr_apply_file_patch(
     ${IPRO_BLE_CTLR_ROOT}/patches/0060-ipro7-rearm-arbiter-timer-after-platform-pds.patch
     "arbiter timer post-PDS re-arm patch")
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_SCH_PROG_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_SCH_PROG_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0023-ipro7-rearm-programmer-after-platform-reset.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PROG_REARM_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PROG_REARM_PATCH_OUTPUT
@@ -396,7 +413,7 @@ ipro_ble_ctlr_apply_file_patch(
     ${IPRO_BLE_CTLR_ROOT}/patches/0100-ipro7-align-programmer-ring-after-platform-reset.patch
     "post-PDS scheduler ET ring alignment patch")
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_ADV_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_ADV_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0001-ipro7-handle-connect-ind-on-rx.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PATCH_OUTPUT
@@ -407,7 +424,7 @@ if(NOT IPRO_BLE_CTLR_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PATCH_OUTPUT}${IPRO_BLE_CTLR_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_ADV_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_ADV_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0013-ipro7-advertising-event-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_ADV_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_ADV_DIAG_PATCH_OUTPUT
@@ -425,7 +442,7 @@ ipro_ble_ctlr_apply_file_patch(
     ${IPRO_BLE_CTLR_ROOT}/patches/0044-ipro7-catch-up-expired-acl-anchor-after-cis-sync.patch
     "ACL anchor catch-up after CIS sync patch")
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0004-ipro7-connection-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CON_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CON_DIAG_PATCH_OUTPUT
@@ -436,7 +453,7 @@ if(NOT IPRO_BLE_CTLR_CON_DIAG_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CON_DIAG_PATCH_OUTPUT}${IPRO_BLE_CTLR_CON_DIAG_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0005-ipro7-reject-false-sync-in-wide-window.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CON_SYNC_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CON_SYNC_PATCH_OUTPUT
@@ -447,7 +464,7 @@ if(NOT IPRO_BLE_CTLR_CON_SYNC_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CON_SYNC_PATCH_OUTPUT}${IPRO_BLE_CTLR_CON_SYNC_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0008-ipro7-connection-timing-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CON_TIMING_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CON_TIMING_PATCH_OUTPUT
@@ -458,7 +475,7 @@ if(NOT IPRO_BLE_CTLR_CON_TIMING_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CON_TIMING_PATCH_OUTPUT}${IPRO_BLE_CTLR_CON_TIMING_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0009-ipro7-instant-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_INSTANT_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_INSTANT_DIAG_PATCH_OUTPUT
@@ -469,7 +486,7 @@ if(NOT IPRO_BLE_CTLR_INSTANT_DIAG_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_INSTANT_DIAG_PATCH_OUTPUT}${IPRO_BLE_CTLR_INSTANT_DIAG_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0010-ipro7-guard-deep-sleep-across-connection-update.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_UPDATE_GUARD_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_UPDATE_GUARD_PATCH_OUTPUT
@@ -480,7 +497,7 @@ if(NOT IPRO_BLE_CTLR_UPDATE_GUARD_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_UPDATE_GUARD_PATCH_OUTPUT}${IPRO_BLE_CTLR_UPDATE_GUARD_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0011-ipro7-recover-missed-event-without-deep-sleep.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_RECOVERY_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_RECOVERY_PATCH_OUTPUT
@@ -491,7 +508,7 @@ if(NOT IPRO_BLE_CTLR_RECOVERY_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_RECOVERY_PATCH_OUTPUT}${IPRO_BLE_CTLR_RECOVERY_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0015-ipro7-catch-up-connection-after-platform-pds.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PDS_CON_CATCHUP_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PDS_CON_CATCHUP_PATCH_OUTPUT
@@ -502,7 +519,7 @@ if(NOT IPRO_BLE_CTLR_PDS_CON_CATCHUP_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PDS_CON_CATCHUP_PATCH_OUTPUT}${IPRO_BLE_CTLR_PDS_CON_CATCHUP_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0016-ipro7-release-pds-recovery-on-connection-event.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PDS_CON_RELEASE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PDS_CON_RELEASE_PATCH_OUTPUT
@@ -513,7 +530,7 @@ if(NOT IPRO_BLE_CTLR_PDS_CON_RELEASE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PDS_CON_RELEASE_PATCH_OUTPUT}${IPRO_BLE_CTLR_PDS_CON_RELEASE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0020-ipro7-connection-cancel-timing-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CON_CANCEL_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CON_CANCEL_DIAG_PATCH_OUTPUT
@@ -524,7 +541,7 @@ if(NOT IPRO_BLE_CTLR_CON_CANCEL_DIAG_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CON_CANCEL_DIAG_PATCH_OUTPUT}${IPRO_BLE_CTLR_CON_CANCEL_DIAG_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0022-ipro7-release-pds-recovery-on-crc-valid.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PDS_CRC_RELEASE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PDS_CRC_RELEASE_PATCH_OUTPUT
@@ -535,7 +552,7 @@ if(NOT IPRO_BLE_CTLR_PDS_CRC_RELEASE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PDS_CRC_RELEASE_PATCH_OUTPUT}${IPRO_BLE_CTLR_PDS_CRC_RELEASE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0024-ipro7-capture-post-pds-ble-diag-waveform.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_DIAG_BURST_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_DIAG_BURST_PATCH_OUTPUT
@@ -546,7 +563,7 @@ if(NOT IPRO_BLE_CTLR_DIAG_BURST_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_DIAG_BURST_PATCH_OUTPUT}${IPRO_BLE_CTLR_DIAG_BURST_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0025-ipro7-trace-post-pds-reschedule-chain.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_RESCHED_TRACE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_RESCHED_TRACE_PATCH_OUTPUT
@@ -557,7 +574,7 @@ if(NOT IPRO_BLE_CTLR_RESCHED_TRACE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_RESCHED_TRACE_PATCH_OUTPUT}${IPRO_BLE_CTLR_RESCHED_TRACE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0026-ipro7-capture-pds-connection-software-state.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CON_STATE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CON_STATE_PATCH_OUTPUT
@@ -568,7 +585,7 @@ if(NOT IPRO_BLE_CTLR_CON_STATE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CON_STATE_PATCH_OUTPUT}${IPRO_BLE_CTLR_CON_STATE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0027-ipro7-capture-first-post-pds-connection-callback.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_FIRST_CALLBACK_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_FIRST_CALLBACK_PATCH_OUTPUT
@@ -579,7 +596,7 @@ if(NOT IPRO_BLE_CTLR_FIRST_CALLBACK_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_FIRST_CALLBACK_PATCH_OUTPUT}${IPRO_BLE_CTLR_FIRST_CALLBACK_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0028-ipro7-retain-first-post-pds-radio-boundary.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_RADIO_BOUNDARY_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_RADIO_BOUNDARY_PATCH_OUTPUT
@@ -590,7 +607,7 @@ if(NOT IPRO_BLE_CTLR_RADIO_BOUNDARY_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_RADIO_BOUNDARY_PATCH_OUTPUT}${IPRO_BLE_CTLR_RADIO_BOUNDARY_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0029-ipro7-retain-post-pds-cs-boundary.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CS_BOUNDARY_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CS_BOUNDARY_PATCH_OUTPUT
@@ -601,7 +618,7 @@ if(NOT IPRO_BLE_CTLR_CS_BOUNDARY_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CS_BOUNDARY_PATCH_OUTPUT}${IPRO_BLE_CTLR_CS_BOUNDARY_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0030-ipro7-post-reset-phase-bias-diagnostic.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PHASE_BIAS_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PHASE_BIAS_PATCH_OUTPUT
@@ -612,7 +629,7 @@ if(NOT IPRO_BLE_CTLR_PHASE_BIAS_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PHASE_BIAS_PATCH_OUTPUT}${IPRO_BLE_CTLR_PHASE_BIAS_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0033-ipro7-guard-large-first-post-reset-reanchor.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_REANCHOR_GUARD_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_REANCHOR_GUARD_PATCH_OUTPUT
@@ -623,7 +640,7 @@ if(NOT IPRO_BLE_CTLR_REANCHOR_GUARD_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_REANCHOR_GUARD_PATCH_OUTPUT}${IPRO_BLE_CTLR_REANCHOR_GUARD_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0034-ipro7-commit-anchor-only-on-valid-rx.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_VALID_ANCHOR_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_VALID_ANCHOR_PATCH_OUTPUT
@@ -634,7 +651,7 @@ if(NOT IPRO_BLE_CTLR_VALID_ANCHOR_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_VALID_ANCHOR_PATCH_OUTPUT}${IPRO_BLE_CTLR_VALID_ANCHOR_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0035-ipro7-flush-stale-rxdesc-on-connection-start.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_RXDESC_FLUSH_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_RXDESC_FLUSH_PATCH_OUTPUT
@@ -645,7 +662,7 @@ if(NOT IPRO_BLE_CTLR_RXDESC_FLUSH_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_RXDESC_FLUSH_PATCH_OUTPUT}${IPRO_BLE_CTLR_RXDESC_FLUSH_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0036-ipro7-reload-supervision-only-on-clean-rx.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_CLEAN_RX_SUPERVISION_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_CLEAN_RX_SUPERVISION_PATCH_OUTPUT
@@ -656,7 +673,7 @@ if(NOT IPRO_BLE_CTLR_CLEAN_RX_SUPERVISION_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_CLEAN_RX_SUPERVISION_PATCH_OUTPUT}${IPRO_BLE_CTLR_CLEAN_RX_SUPERVISION_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0037-ipro7-latch-sync-only-on-valid-rx-anchor.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_SYNC_LATCH_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_SYNC_LATCH_PATCH_OUTPUT
@@ -667,7 +684,7 @@ if(NOT IPRO_BLE_CTLR_SYNC_LATCH_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_SYNC_LATCH_PATCH_OUTPUT}${IPRO_BLE_CTLR_SYNC_LATCH_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0038-ipro7-anchor-only-first-sync-descriptor.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_FIRST_SYNC_DESC_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_FIRST_SYNC_DESC_PATCH_OUTPUT
@@ -678,7 +695,7 @@ if(NOT IPRO_BLE_CTLR_FIRST_SYNC_DESC_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_FIRST_SYNC_DESC_PATCH_OUTPUT}${IPRO_BLE_CTLR_FIRST_SYNC_DESC_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0039-ipro7-event-level-sync-latch.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_EVENT_SYNC_LATCH_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_EVENT_SYNC_LATCH_PATCH_OUTPUT
@@ -689,7 +706,7 @@ if(NOT IPRO_BLE_CTLR_EVENT_SYNC_LATCH_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_EVENT_SYNC_LATCH_PATCH_OUTPUT}${IPRO_BLE_CTLR_EVENT_SYNC_LATCH_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0040-ipro7-debug-force-software-csa2.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_FORCE_CSA2_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_FORCE_CSA2_PATCH_OUTPUT
@@ -700,7 +717,7 @@ if(NOT IPRO_BLE_CTLR_FORCE_CSA2_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_FORCE_CSA2_PATCH_OUTPUT}${IPRO_BLE_CTLR_FORCE_CSA2_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0057-ipro7-pds-csa2-use-air-event-counter.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PDS_CSA2_COUNTER_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PDS_CSA2_COUNTER_PATCH_OUTPUT
@@ -715,7 +732,7 @@ ipro_ble_ctlr_apply_file_patch(
     ${IPRO_BLE_CTLR_ROOT}/patches/0065-ipro7-release-pds-recovery-on-event-level-clean-rx.patch
     "post-PDS event-level clean RX recovery release patch")
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0041-ipro7-persist-first-sync-descriptor-latch.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_FIRST_SYNC_LATCH_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_FIRST_SYNC_LATCH_PATCH_OUTPUT
@@ -726,7 +743,7 @@ if(NOT IPRO_BLE_CTLR_FIRST_SYNC_LATCH_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_FIRST_SYNC_LATCH_PATCH_OUTPUT}${IPRO_BLE_CTLR_FIRST_SYNC_LATCH_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_LLD_CON_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0054-ipro7-lld-rx-pdu-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_LLD_RX_PDU_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_LLD_RX_PDU_DIAG_PATCH_OUTPUT
@@ -829,7 +846,7 @@ configure_file(
     ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
     COPYONLY)
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0002-ipro7-compensate-rc32k-residual.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_RC32K_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_RC32K_PATCH_OUTPUT
@@ -840,7 +857,7 @@ if(NOT IPRO_BLE_CTLR_RC32K_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_RC32K_PATCH_OUTPUT}${IPRO_BLE_CTLR_RC32K_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0003-ipro7-sleep-diagnostics.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_SLEEP_DIAG_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_SLEEP_DIAG_PATCH_OUTPUT
@@ -851,7 +868,7 @@ if(NOT IPRO_BLE_CTLR_SLEEP_DIAG_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_SLEEP_DIAG_PATCH_OUTPUT}${IPRO_BLE_CTLR_SLEEP_DIAG_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0006-ipro7-learn-wakeup-reserve.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_RESERVE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_RESERVE_PATCH_OUTPUT
@@ -862,7 +879,7 @@ if(NOT IPRO_BLE_CTLR_RESERVE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_RESERVE_PATCH_OUTPUT}${IPRO_BLE_CTLR_RESERVE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0042-ipro7-use-active-clock-when-native-sleep-disabled.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_ACTIVE_CLOCK_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_ACTIVE_CLOCK_PATCH_OUTPUT
@@ -873,7 +890,7 @@ if(NOT IPRO_BLE_CTLR_ACTIVE_CLOCK_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_ACTIVE_CLOCK_PATCH_OUTPUT}${IPRO_BLE_CTLR_ACTIVE_CLOCK_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0012-ipro7-complete-platform-pds-wake.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PDS_WAKE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PDS_WAKE_PATCH_OUTPUT
@@ -884,7 +901,7 @@ if(NOT IPRO_BLE_CTLR_PDS_WAKE_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PDS_WAKE_PATCH_OUTPUT}${IPRO_BLE_CTLR_PDS_WAKE_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0014-ipro7-rearm-arbiter-after-platform-pds.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_PDS_ARB_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_PDS_ARB_PATCH_OUTPUT
@@ -895,7 +912,7 @@ if(NOT IPRO_BLE_CTLR_PDS_ARB_PATCH_RESULT EQUAL 0)
         "${IPRO_BLE_CTLR_PDS_ARB_PATCH_OUTPUT}${IPRO_BLE_CTLR_PDS_ARB_PATCH_ERROR}")
 endif()
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_RWIP_DRIVER_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0031-ipro7-ignore-stale-arbiter-target-irq.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_STALE_ARB_IRQ_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_STALE_ARB_IRQ_PATCH_OUTPUT
@@ -922,7 +939,7 @@ ipro_ble_ctlr_apply_file_patch(
     ${IPRO_BLE_CTLR_ROOT}/patches/0083-ipro7-publish-native-sleep-counter-at-program-time.patch
     "publish current native sleep counter before platform PDS consumes it")
 execute_process(
-    COMMAND patch --batch --silent ${IPRO_BLE_CTLR_SCH_ARB_SRC}
+    COMMAND ${IPRO_BLE_CTLR_PATCH} --batch --silent ${IPRO_BLE_CTLR_SCH_ARB_SRC}
             ${IPRO_BLE_CTLR_ROOT}/patches/0032-ipro7-trace-arbiter-start-decision.patch
     RESULT_VARIABLE IPRO_BLE_CTLR_ARB_TRACE_PATCH_RESULT
     OUTPUT_VARIABLE IPRO_BLE_CTLR_ARB_TRACE_PATCH_OUTPUT

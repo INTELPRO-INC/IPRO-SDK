@@ -30,6 +30,22 @@
 #include "hal_sec_hash.h"
 #include "../include/ipro_ota.h"
 
+/* SEC engine mode for the package hash. DIRECT keeps the running hash inside
+ * the engine between calls, so nothing else may use the engine until the hash
+ * is finished: an mbedTLS SHA (LINK mode) in between - e.g. a
+ * gateway's login check on every uploaded part - comes out wrong and the
+ * package hash is spoiled too. LINK keeps the state in the handle, so other
+ * SHA users can run between parts. An application that hashes anything else
+ * while a package streams in or is checked sets CONFIG_IPRO_OTA_SHA_LINK=y,
+ * or defines OTA_SHA_MODE itself. */
+#ifndef OTA_SHA_MODE
+#ifdef CONFIG_IPRO_OTA_SHA_LINK
+#define OTA_SHA_MODE        SEC_HASH_MODE_LINK
+#else
+#define OTA_SHA_MODE        SEC_HASH_MODE_DIRECT
+#endif
+#endif
+
 #define OTA_PAYLEN_OFFSET   20
 
 static uint8_t *s_flash_buf;     /* OTA_FLASH_BUF, malloc'd per command */
@@ -77,7 +93,7 @@ int ota_sink_begin_ex(uint32_t fw_b_addr, uint32_t fw_b_max, uint32_t flags)
     s_recv_off  = 0;
     s_overflow  = false;
     memset(s_hdr, 0, OTA_HEADER_SIZE);
-    sec_hash_init_ex(&s_sha, SEC_HASH_MODE_DIRECT, SEC_HASH_SHA256);
+    sec_hash_init_ex(&s_sha, OTA_SHA_MODE, SEC_HASH_SHA256);
     return 0;
 }
 
@@ -203,7 +219,7 @@ int ota_validate_flash(uint32_t addr, uint32_t total_len)
         uint32_t off = OTA_HEADER_SIZE;
 
         rc = OTA_PKG_OK;
-        sec_hash_init_ex(&sha_handle, SEC_HASH_MODE_DIRECT, SEC_HASH_SHA256);
+        sec_hash_init_ex(&sha_handle, OTA_SHA_MODE, SEC_HASH_SHA256);
         while (off < total_len) {
             uint32_t n = total_len - off;
 

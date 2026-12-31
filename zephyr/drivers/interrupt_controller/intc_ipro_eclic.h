@@ -2,7 +2,7 @@
  * Copyright (c) 2026 INTELPRO
  * SPDX-License-Identifier: Apache-2.0
  *
- * Nuclei ECLIC memory map (NMSIS core_feature_eclic.h) and CSRs.
+ * ECLIC memory map (NMSIS core_feature_eclic.h) and CSRs.
  */
 
 #ifndef ZEPHYR_DRIVERS_INTERRUPT_CONTROLLER_INTC_IPRO_ECLIC_H_

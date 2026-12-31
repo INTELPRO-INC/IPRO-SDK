@@ -160,6 +160,15 @@ TickType_t xPortApplicationClampIdleTime(TickType_t expected_ticks)
             expected_ticks = radio_ticks;
         }
     }
+    {
+        /* a timed hold that runs out within the window: back one tick past it, so that the
+         * next pass sees the depth it no longer forbids */
+        TickType_t hold_ticks = pm_core_hold_ticks_left();
+
+        if ((hold_ticks != 0U) && ((hold_ticks + 1U) < expected_ticks)) {
+            expected_ticks = hold_ticks + 1U;
+        }
+    }
     return expected_ticks;
 }
 

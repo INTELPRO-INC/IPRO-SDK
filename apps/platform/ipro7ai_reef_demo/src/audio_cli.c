@@ -60,6 +60,8 @@ static void spk_usage(void)
     printf("spk tone <hz> <ms> [amp%%] [hp]   sine on the DAC (default 20%%; "
            "'hp' keeps the amp muted)\n"
            "spk on | spk off                 PAM8302A SD# (GPIO%d), active high\n"
+           "spk usb [hp] [max%%]              USB speaker (48 kHz stereo UAC) on the board's USB-C;\n"
+           "                                 host volume applies, max%% caps it (default 40, hp 100)\n"
            "spk stop                         end the running job\n"
            "spk status\n"
            "Headphone and speaker share DAC A (GPIO%d); the amp gain is 30 V/V,\n"
@@ -96,8 +98,34 @@ static int cmd_spk(int argc, char **argv)
     } else if (strcmp(argv[1], "stop") == 0) {
         audio_stop();
         printf("stopped\n");
+    } else if (strcmp(argv[1], "usb") == 0) {
+        audio_route_t route = route_arg(argc, argv, 2);
+        int pct_idx = (route == AUDIO_ROUTE_HP) ? 3 : 2;
+        uint32_t pct = (route == AUDIO_ROUTE_HP) ? 100u : 40u;
+        if (argc > pct_idx) {
+            pct = (uint32_t)atoi(argv[pct_idx]);
+        }
+        if (audio_usbspk(route, pct) == 0) {
+            printf("USB speaker -> %s, level cap %u%%; pick \"IPRO7 UAC Out\" as the host's output, "
+                   "`spk stop` ends it\n",
+                   route == AUDIO_ROUTE_HP ? "headphone" : "speaker+headphone", (unsigned)pct);
+        } else {
+            printf("rejected (max%% 1..100, not while another job runs)\n");
+        }
     } else if (strcmp(argv[1], "status") == 0) {
         printf("amp %s, job %s\n", audio_spk_enabled() ? "ON" : "muted", audio_job_name());
+        if (strcmp(audio_job_name(), "usbspk") == 0) {
+            audio_usbmic_stats_t st;
+            audio_usbmic_stats(&st);
+            int32_t t = (st.trim_x100 < 0) ? -st.trim_x100 : st.trim_x100;
+            printf("usb spk: %u starts, %u pauses, host sent %u samples (%u dropped), %u to the DAC\n"
+                   "         level %d (holds ~4032, 48 kHz), trim %c%d.%02d ppm, host volume %d dB%s\n",
+                   (unsigned)st.opens, (unsigned)st.lows, (unsigned)st.rx, (unsigned)st.rx_drop,
+                   (unsigned)st.samples, (int)st.level, st.trim_x100 < 0 ? '-' : '+',
+                   (int)(t / 100), (int)(t % 100), (int)st.vol_db, st.mute ? ", muted" : "");
+            printf("         DAC written %u, played %u, stale segments %u\n",
+                   (unsigned)st.dac_written, (unsigned)st.dac_played, (unsigned)st.dac_stale);
+        }
     } else {
         spk_usage();
     }

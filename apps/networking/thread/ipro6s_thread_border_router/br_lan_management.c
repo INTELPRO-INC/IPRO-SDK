@@ -194,6 +194,12 @@ static int prepare_identity(void)
     return rc;
 }
 
+bool br_lan_ready(void)
+{
+    taskENTER_CRITICAL(); bool ready = sReady; taskEXIT_CRITICAL();
+    return ready;
+}
+
 int br_lan_credentials(uint8_t output[70])
 {
     taskENTER_CRITICAL();
@@ -276,9 +282,13 @@ static void session(int fd)
         uint8_t header[4];
         if (!transfer(&ssl, header, sizeof(header), false)) break;
         size_t size = ((size_t)header[2] << 8) | header[3];
-        if (header[0] != 1 || !br_lan_opcode_allowed(header[1]) || size > sizeof(input)) break;
+        if (header[0] != 1 || size > sizeof(input)) break;
         if (!transfer(&ssl, input, size, false)) break;
-        size_t length = br_management_execute(header[1], input, size, output, &reboot);
+        /* A BLE-only or unknown opcode is answered, not a reason to end the
+         * session (protocol revision 2): its payload is read and discarded. */
+        size_t length = 1;
+        if (br_lan_opcode_allowed(header[1])) length = br_management_execute(header[1], input, size, output, &reboot);
+        else output[0] = BR_BLE_STATUS_UNSUPPORTED;
         br_wifi_profile_wipe(input, sizeof(input));
         header[1] |= 0x80; header[2] = length >> 8; header[3] = length;
         bool sent = transfer(&ssl, header, sizeof(header), true) && transfer(&ssl, output, length, true);

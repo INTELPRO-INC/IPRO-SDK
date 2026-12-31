@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Proprietary
  */
 
-/* host stub: Nuclei SysTimer (MTIME) */
+/* host stub: core SysTimer (MTIME) */
 #ifndef HOST_CORE_FEATURE_TIMER_H
 #define HOST_CORE_FEATURE_TIMER_H
 #include <stdint.h>

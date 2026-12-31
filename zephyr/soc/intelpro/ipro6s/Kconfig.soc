@@ -5,7 +5,7 @@ config SOC_SERIES_IPRO6S
 	bool
 	select SOC_FAMILY_INTELPRO
 	help
-	  INTELPRO IPRO6S (the IPRO6 die): the same Nuclei N300-class RV32IMAFC
+	  INTELPRO IPRO6S (the IPRO6 die): the same RV32IMAFC
 	  core and ECLIC as IPRO7, 320 KB OCRAM + 160 KB WRAM, no PSRAM, XIP
 	  flash at 0x13000000, Wi-Fi 6 + BLE + IEEE 802.15.4 radios.
 

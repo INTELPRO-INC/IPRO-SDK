@@ -146,14 +146,25 @@ uint32_t lp_sleep_ms_since_active(void);
 void otr_lp_uart_reinit_hook(void);
 
 /**
- * Optional app wake hook (weak no-op). Called in the wake hook right after
- * otr_lp_uart_reinit_hook(), TCM context, scheduler not yet resumed. PDS31
+ * Optional app wake hook (weak no-op). Called first in the wake hook, before
+ * otr_lp_uart_reinit_hook(), TCM context, scheduler not yet resumed,
+ * interrupts masked. PDS31
  * entry sets the PDS pad keep latch, which freezes every pad; nothing on the
  * warm-wake path clears it (a cold boot does, in board_pin_mux_init()), so an
  * app that drives or reads GPIOs after a wake calls PDS_Disable_GPIO_Keep()
  * here. Keep it short; put it in ATTR_TCM_SECTION.
  */
 void otr_lp_app_wake_hook(void);
+
+/**
+ * Optional app pre-sleep hook (weak no-op). Called right before every PDS31
+ * entry, on the retention stack with the scheduler suspended and interrupts
+ * masked (until the entry) - register reads into retained OCRAM only. With the MISC domain
+ * powered down through PDS31 (the default) the GLB pin, clock-gate and
+ * peripheral state is reset on wake; an app snapshots what it needs here and
+ * writes it back in otr_lp_app_wake_hook().
+ */
+void otr_lp_app_pre_sleep_hook(void);
 
 /**
  * Optional app-side hooks to quiesce / restore a live BLE controller
@@ -193,6 +204,7 @@ typedef struct {
     uint32_t short_count;       /* WFI fallback (gate threshold / TX pending) */
     uint32_t pds_attempted;     /* hal_lp_enter calls issued */
     uint32_t pds_completed;     /* PDS31 cycles that came back through wake-hook */
+    uint32_t pds_aborted;       /* hal_lp_enter aborted the entry (no power-down) */
     uint32_t last_req_us;       /* requested sleep duration of last call */
     uint32_t last_actual_us;    /* RTC-measured actual sleep duration of last cycle */
     uint32_t total_sleep_ms;    /* all PDS31 time since boot (duty-cycle telemetry) */

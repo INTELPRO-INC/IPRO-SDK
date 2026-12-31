@@ -504,6 +504,8 @@ SECTIONS
     *mfp_bip.o(COMMON)
     *me_mic.o(COMMON)
     *(.lwip_mem*)
+    /* Application NOLOAD buffers placed in the Wi-Fi RAM (not zeroed). */
+    *(.wram_bss*)
     . = ALIGN(16);
     PROVIDE( __wifi_bss_end = . );
   } > ram_wifi

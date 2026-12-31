@@ -33,7 +33,7 @@ SECTION_FUNC(init, __ipro6s_start)
 	la gp, __global_pointer$
 	.option pop
 
-	/* NMI shares the mtvec entry with mcause = 0xFFF (Nuclei MMISC_CTL). */
+	/* NMI shares the mtvec entry with mcause = 0xFFF (MMISC_CTL). */
 	li t0, IPRO6S_MMISC_CTL_NMI_CAUSE_FFF
 	csrs IPRO6S_CSR_MMISC_CTL, t0
 

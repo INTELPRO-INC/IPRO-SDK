@@ -120,6 +120,23 @@ static void test_policy_and_holds(void)
     CHECK(ipro_pm_reason_register("bad", IPRO_PM_MODE_COUNT) < 0);
     ipro_pm_hold(99); /* invalid handle ignored */
     CHECK(ipro_pm_allowed_mode() == IPRO_PM_MODE_PDS);
+
+    /* when the earliest timed hold runs out: what the tickless window is cut to, so that the
+     * idle task looks again then (a counted hold has no end to wait for) */
+    CHECK(pm_core_hold_ticks_left() == 0);
+    ipro_pm_hold_for_ms(r_wfi, 300);
+    ipro_pm_hold_for_ms(r_act, 80);
+    CHECK(pm_core_hold_ticks_left() == pdMS_TO_TICKS(80));
+    advance_ms(30);
+    CHECK(pm_core_hold_ticks_left() == pdMS_TO_TICKS(50));
+    advance_ms(50);
+    CHECK(pm_core_hold_ticks_left() == pdMS_TO_TICKS(220));    /* (the shorter one has run out) */
+    ipro_pm_hold(r_act);
+    CHECK(pm_core_hold_ticks_left() == pdMS_TO_TICKS(220));
+    ipro_pm_release(r_act);
+    advance_ms(220);
+    CHECK(pm_core_hold_ticks_left() == 0);
+    CHECK(ipro_pm_allowed_mode() == IPRO_PM_MODE_PDS);
 }
 
 /* An expired timed hold must stay expired: the half-range tick compare

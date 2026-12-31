@@ -1,7 +1,7 @@
 # Copyright (c) 2026 INTELPRO
 # SPDX-License-Identifier: Apache-2.0
 
-description: INTELPRO IPRO7 SoC (Nuclei N300 RV32IMAFC + Zb* + ECLIC)
+description: INTELPRO IPRO7 SoC (RV32IMAFC + Zb* + ECLIC)
 
 compatible: "intelpro,ipro7"
 

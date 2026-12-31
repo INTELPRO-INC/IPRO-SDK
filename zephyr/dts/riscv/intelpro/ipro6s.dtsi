@@ -2,7 +2,7 @@
  * Copyright (c) 2026 INTELPRO
  * SPDX-License-Identifier: Apache-2.0
  *
- * IPRO6S (IPRO6 die): Nuclei N300-class RV32IMAFC + ECLIC, 320 KB OCRAM,
+ * IPRO6S (IPRO6 die): RV32IMAFC + ECLIC, 320 KB OCRAM,
  * 160 KB WRAM (BLE Exchange Memory is carved from its top), no PSRAM.
  * Register bases and IRQ lines (IRQ_NUM_BASE 19 + offset) from
  * bsp/drivers/ipro6_soc/regs/ipro6.h. The peripherals reuse the IPRO7
@@ -33,7 +33,7 @@
 
 		cpu0: cpu@0 {
 			device_type = "cpu";
-			compatible = "nuclei,n300", "riscv";
+			compatible = "riscv";
 			reg = <0>;
 			clock-frequency = <DT_FREQ_M(240)>;
 			riscv,isa-base = "rv32i";

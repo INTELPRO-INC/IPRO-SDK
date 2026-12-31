@@ -45,13 +45,19 @@
 #include "br_em_recovery.h"
 #endif
 #include "br_rcp_recovery.h"
+#include "br_oom.h"
 #include "br_cpp_runtime.h"
 #include "br_thread_activation.h"
 #include "wifi_backhaul.h"
+#include "br_build_info.h"
+#ifdef CONFIG_THREAD_BR_PANEL
+#include "br_panel.h"
+#endif
 #ifdef CONFIG_THREAD_BR_BLE_MANAGEMENT
 #include "br_ble_management.h"
 #ifdef CONFIG_THREAD_BR_LAN_MANAGEMENT
 #include "br_lan_management.h"
+#include "br_wifi_apply.h"
 #endif
 #endif
 #ifdef IPRO_MATTER_PACKAGE_ACTIVE
@@ -123,7 +129,14 @@ static void start_task(void *arg)
      * scheduler, so it comes up here rather than beside the UART shell. */
     if (usb_console_init() != 0) IPRO_LOGE("BR-USB", "USB console unavailable");
 #endif
+    /* Build profile (defconfig name) and firmware version, as GET_INFO reports them. */
+    printf("IPRO6S Thread BR profile %s version %s\r\n", BR_BUILD_PROFILE, BR_FW_VERSION);
+#ifdef CONFIG_THREAD_BR_PANEL
+    /* Low priority, no heap: draws the boot state while the rest comes up. */
+    if (br_panel_start() != 0) IPRO_LOGE("BR-PANEL", "Panel task unavailable");
+#endif
     sCliQueue = xQueueCreateStatic(2, sizeof(struct cli_item), sCliQueueStorage, &sCliQueueControl);
+    br_oom_boot_report();
     br_rcp_recovery_boot();
     if (br_infra_prepare() != 0) {
         puts("Border infrastructure initialization failed");
@@ -141,12 +154,13 @@ static void start_task(void *arg)
 #endif
 #ifdef CONFIG_THREAD_BR_LAN_MANAGEMENT
     /* WPA and BLE initialization have large temporary heaps. Create the TLS
-     * worker only after boot connect cleanup, not merely manager-ready. */
+     * worker only after boot connect cleanup, not merely manager-ready, and
+     * not beside a WIFI_APPLY connect: an apply ends the boot restore early. */
     struct br_wifi_boot_status boot;
     do {
         vTaskDelay(pdMS_TO_TICKS(200));
         br_wifi_boot_status_get(&boot);
-    } while (boot.phase != BR_WIFI_BOOT_COMPLETE && boot.phase != BR_WIFI_BOOT_FAILED);
+    } while ((boot.phase != BR_WIFI_BOOT_COMPLETE && boot.phase != BR_WIFI_BOOT_FAILED) || br_wifi_apply_busy());
     for (unsigned wait = 0; wait < 100 && !br_ble_management_ready(); ++wait)
         vTaskDelay(pdMS_TO_TICKS(100));
     if (!br_ble_management_ready() || br_lan_start() != 0)

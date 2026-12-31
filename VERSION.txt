@@ -1,7 +1,7 @@
 IPRO SDK Release
 ========================================
-IPRO7: IPRO-SDK-V2.4.1
-IPRO6: IPRO-SDK-V2.4.1
+IPRO7: IPRO-SDK-V2.4.2
+IPRO6: IPRO-SDK-V2.4.2
 
-Release Date: 2026-11-29
-Base Commit: 17fcfae13
+Release Date: 2026-12-31
+Base Commit: 0a5e221e8

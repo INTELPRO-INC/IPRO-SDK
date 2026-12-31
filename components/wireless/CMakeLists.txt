@@ -14,6 +14,10 @@ endif()
 if(CONFIG_COMPONENTS_IPRO_INTERCOM_ENABLE)
 endif()
 
+# IPRO Link (proprietary 2.4 GHz link on the IPRO7 PMAC), or only its hardware-free HID bridge
+if(CONFIG_COMPONENTS_IPRO_LINK_ENABLE OR CONFIG_IPRO_LINK_HID_BRIDGE)
+endif()
+
 if(CONFIG_ZIGBEE_STACK)
 endif()
 

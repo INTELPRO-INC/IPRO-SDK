@@ -1,0 +1,49 @@
+menu "IPRO7AI Reef board library"
+
+config COMPONENTS_IPRO7AI_REEF_ENABLE
+    bool "IPRO7AI Reef board library (standard LCD, touch, RGB LED)"
+    depends on IPRO7AI_REEF
+    default n
+    help
+      Board layer for the IPRO7AI Reef V4 (CONFIG_IPRO7AI_REEF) and its
+      standard LCD, a Waveshare 3.5inch RPi LCD (G) on the 40-pin header:
+      the ST7796S 480x320 panel on SPI0 (reef_lcd_*), the XPT2046 touch
+      with taps and swipes (reef_touch_*) and the WS2812 LED that shares
+      SPI0 (reef_rgb_*). Pins: BOARD_LCD_* / BOARD_TOUCH_* in
+      ipro7ai_reef_board_config.h. SW7 on GPIO, microSD card out.
+
+      Raw per-app .config files do not resolve Kconfig `depends on`, so an
+      app sets the sub-options below explicitly together with what they
+      need.
+
+config REEF_LVGL
+    bool "LVGL display and pointer on the standard LCD (reef_lvgl_*)"
+    depends on COMPONENTS_IPRO7AI_REEF_ENABLE && COMPONENTS_LVGL_ENABLE
+    default n
+    help
+      reef_lvgl_begin(): LCD, touch, lv_init(), a 480x320 RGB565 display
+      drawn in two 40-line strips (heap) straight to the panel, the touch
+      as an LVGL pointer, and components/3rdparty/lvgl's handler task.
+      Needs CONFIG_COMPONENTS_LVGL_ENABLE=y.
+
+config REEF_LVGL_SHOT
+    bool "Screenshots over the console (lvgl shot, 300 KB of PSRAM)"
+    depends on REEF_LVGL && USE_PSRAM
+    default n
+    help
+      Keeps a copy of every flushed strip in a 480x320 RGB565 frame on the
+      heap (PSRAM) and prints it run-length coded in base64 on `lvgl shot`
+      (reef_lvgl_shot()). tools/reef_shot.py turns the console log into a
+      PNG. About 10-30 s at 115200 baud, during which LVGL does not draw.
+
+config REEF_SHELL
+    bool "Shell commands: lcd, touch, rgb, lvgl"
+    depends on COMPONENTS_IPRO7AI_REEF_ENABLE && SHELL
+    default n
+    help
+      Bench commands for the panel, the touch, the LED and LVGL. Leave off
+      in an app that registers its own `lcd`, `touch`, `rgb` or `lvgl`
+      command: the export macro creates one global symbol per command name
+      and two of them do not link.
+
+endmenu

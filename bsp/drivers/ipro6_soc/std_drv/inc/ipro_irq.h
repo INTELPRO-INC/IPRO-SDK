@@ -20,7 +20,7 @@
 #define __IPRO_IRQ_H__
 
 /*
- * IPRO IRQ shim for ported SDIO-device drivers on the Nuclei ECLIC core.
+ * IPRO IRQ shim for ported SDIO-device drivers on the ECLIC core.
  *
  * Maps the legacy irq-attach API onto the IPRO SDK's
  * Interrupt_Handler_Register / CPU_Interrupt_{Enable,Disable}, and provides
@@ -33,7 +33,7 @@
  */
 
 /* drv_common.h pulls system_soc.h (Interrupt_Handler_Register / CPU_Interrupt_*
- * macros), misc.h (arch_memset), and the Nuclei core CSR helpers. */
+ * macros), misc.h (arch_memset), and the CPU core CSR helpers. */
 #include "drv_common.h"
 
 /* arg is intentionally dropped: the ECLIC handler is void(*)(void). */

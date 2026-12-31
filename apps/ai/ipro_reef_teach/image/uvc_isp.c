@@ -63,16 +63,16 @@
  * user-trained model (uvc_teach.c, CONFIG_UVC_TEACH). All feed the NPU from
  * ISP channel 1, one frame in flight; the two classifiers share every hook
  * below through the cls_* names. */
-#if defined(CONFIG_UVC_RPS) && defined(CONFIG_UVC_TEACH)
-#error "CONFIG_UVC_RPS and CONFIG_UVC_TEACH are alternatives"
+#if (defined(CONFIG_UVC_RPS) + defined(CONFIG_UVC_TEACH) + defined(CONFIG_UVC_FUSION)) > 1
+#error "CONFIG_UVC_RPS, CONFIG_UVC_TEACH and CONFIG_UVC_FUSION are alternatives"
 #endif
-#if defined(CONFIG_UVC_RPS) || defined(CONFIG_UVC_TEACH)
+#if defined(CONFIG_UVC_RPS) || defined(CONFIG_UVC_TEACH) || defined(CONFIG_UVC_FUSION)
 #define UVC_CLS 1
 #else
 #define UVC_CLS 0
 #endif
 #if UVC_CLS && !defined(CONFIG_AI_SUPPORT)
-#error "CONFIG_UVC_RPS / CONFIG_UVC_TEACH need CONFIG_AI_SUPPORT"
+#error "CONFIG_UVC_RPS / CONFIG_UVC_TEACH / CONFIG_UVC_FUSION need CONFIG_AI_SUPPORT"
 #endif
 #if defined(CONFIG_AI_SUPPORT) && !UVC_CLS
 #define UVC_AI_YOLO 1
@@ -111,6 +111,27 @@
 #define CLS_ROI_SIDE     UVC_TEACH_ROI_SIDE
 #define CLS_ROI_X        UVC_TEACH_ROI_X
 #define CLS_ROI_Y        UVC_TEACH_ROI_Y
+#endif
+#ifdef CONFIG_UVC_FUSION
+/* Thermal fusion (apps/ai/ipro_reef_thermal_fusion): the same hooks, its own
+ * overlay; fusion.h says which of them do anything yet. */
+#include "fusion.h"
+#define cls_init         fusion_init
+#define cls_overlay      fusion_overlay
+#define cls_push         fusion_model_push
+#define cls_input_addr   fusion_model_input_addr
+#define cls_set_done_cb  fusion_model_set_done_cb
+#define CLS_IN_W         FUSION_IN_W
+#define CLS_IN_H         FUSION_IN_H
+#define CLS_ROI_W        FUSION_ROI_W
+#define CLS_ROI_H        FUSION_ROI_H
+#define CLS_ROI_X        FUSION_ROI_X
+#define CLS_ROI_Y        FUSION_ROI_Y
+#endif
+/* The classifiers read a centred square; the fusion build's detector reads the whole frame. */
+#if UVC_CLS && !defined(CLS_ROI_W)
+#define CLS_ROI_W        CLS_ROI_SIDE
+#define CLS_ROI_H        CLS_ROI_SIDE
 #endif
 
 /* Encoded MJPEG frame sink (uvc.c), split so the ring frame is released
@@ -249,8 +270,10 @@ static volatile uint32_t g_frame_seq = 0;   /* ch0 frames completed */
  * (components/sensor/ov5640.c), so the capture DMA writes bottom-up. In flip
  * mode DVP2AXI puts the first line at the start address and each next one a
  * line lower, so it is given each buffer's last line
- * (apps/platform/ipro7ai_reef_demo/src/cam.c does the same). */
-#if defined(CONFIG_IPRO7AI_REEF)
+ * (apps/platform/ipro7ai_reef_demo/src/cam.c does the same).
+ * CONFIG_REEF_CAM_NO_VFLIP turns that off for a module that does not read out
+ * mirrored (on the Reef on probe 7201 the flipped stream was upside down). */
+#if defined(CONFIG_IPRO7AI_REEF) && !defined(CONFIG_REEF_CAM_NO_VFLIP)
 #define UVC_DVP_VFLIP 1
 #else
 #define UVC_DVP_VFLIP 0
@@ -775,8 +798,8 @@ static void isp_pipe_init(void) {
         isp_cfg.out_ch_1.enable = 1;
         isp_cfg.out_ch_1.scaler_cfg.in.start_x = CLS_ROI_X(CROP_WIDTH);
         isp_cfg.out_ch_1.scaler_cfg.in.start_y = CLS_ROI_Y(CROP_HEIGHT);
-        isp_cfg.out_ch_1.scaler_cfg.in.width = CLS_ROI_SIDE;
-        isp_cfg.out_ch_1.scaler_cfg.in.height = CLS_ROI_SIDE;
+        isp_cfg.out_ch_1.scaler_cfg.in.width = CLS_ROI_W;
+        isp_cfg.out_ch_1.scaler_cfg.in.height = CLS_ROI_H;
         isp_cfg.out_ch_1.scaler_cfg.out.width = CLS_IN_W;
         isp_cfg.out_ch_1.scaler_cfg.out.height = CLS_IN_H;
         isp_cfg.out_ch_1.format = ISP_HAL_OUT_FMT1_ARGB;
@@ -1031,6 +1054,9 @@ static void uvc_get_jpg_proc(void *arg) {
                                        (unsigned long)jenc_size);
         enc_cnt++;
         last_size = jenc_size;
+#ifdef CONFIG_UVC_FUSION
+        fusion_jpeg_frame((const uint8_t *)jenc_addr, jenc_size);   /* console snapshot */
+#endif
         if (uvc_frame_fill(jenc_addr, jenc_size)) {
             mjpeg_drop_one_frame();
             uvc_frame_flush();

@@ -21,13 +21,23 @@ config MBEDTLS_PSA_CRYPTO
     depends on COMPONENTS_MBEDTLS_ENABLE
 
 config MBEDTLS_V3
-    bool "mbedtls 3.6 instead of 2.28 (PSA apps only)"
+    bool "mbedtls 3.6 instead of 2.28"
     default n
-    depends on PSA_SPE || PSA_CLIENT
     help
-      The SPE builds components/crypto/mbedtls3 in place of
-      components/crypto/mbedtls; the NSPE PSA client takes the 3.6
-      headers. SPE and NSPE images must agree.
+      Builds components/crypto/mbedtls3 in place of components/crypto/mbedtls.
+      PSA apps: the SPE builds it, the NSPE PSA client takes the 3.6
+      headers, and SPE and NSPE images must agree. Other apps set it with
+      MBEDTLS_V3_TLS and give their own mbedtls3_config.h.
+
+config MBEDTLS_V3_TLS
+    bool "mbedtls 3.6: also build TLS and X.509"
+    default n
+    depends on MBEDTLS_V3
+    help
+      Adds library/ssl_*.c, x509*.c and debug.c to the 3.6 build. Used by
+      the Tuya cloud builds (components/3rdparty/tuyaopen), whose code is
+      written for mbedtls 3.x. The IPRO6S Wi-Fi supplicant compiles against
+      3.6 as well (its crypto_mbedtls.c handles both major versions).
 
 config TF_PSA_CRYPTO
     bool "TF-PSA-Crypto 1.2 instead of mbedtls (PSA apps only)"
@@ -39,6 +49,9 @@ config TF_PSA_CRYPTO
       TF-PSA-Crypto headers. SPE and NSPE images must agree.
 
 source "components/crypto/nist_sp800_22/Kconfig"
+
+
+
 
 #
 # mbedTLS Advanced Configuration

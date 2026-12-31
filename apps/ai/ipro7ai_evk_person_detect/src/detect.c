@@ -75,7 +75,9 @@
  * inference would take most of a second.
  */
 #define DETECT_TASK_STACK      4096
+#ifndef DETECT_TASK_PRIO       /* another app building this file may need it lower */
 #define DETECT_TASK_PRIO       (configMAX_PRIORITIES - 3)
+#endif
 
 /*
  * components/ai programs the NPU's external-input address (DM2) from
@@ -90,6 +92,18 @@ char *imgBuffer = NULL;
  * -------------------------------------------------------------------------*/
 
 static iproai_model_hdl_t   s_hdl;
+
+#ifdef DETECT_NPU_HOOKS
+#define DET_NPU_ENTER() detect_npu_enter(s_hdl)
+#define DET_NPU_EXIT()  detect_npu_exit(s_hdl)
+iproai_model_hdl_t detect_npu_handle(void)
+{
+    return s_hdl;
+}
+#else
+#define DET_NPU_ENTER() do { } while (0)
+#define DET_NPU_EXIT()  do { } while (0)
+#endif
 static yolov8_config_t      s_cfg;
 static uint8_t             *s_frame_raw;       /* pvPortMalloc'd block      */
 static uint32_t             s_frame;           /* 32-aligned NPU input      */
@@ -304,16 +318,21 @@ static void detect_task(void *arg)
         }
 
         TickType_t t0 = xTaskGetTickCount();
+        DET_NPU_ENTER();
         NPU_Img_Ext_Addr_Cfg(addr);
         IPROAI_Status_e st = iproai_startCompute(s_hdl);
         TickType_t t1 = xTaskGetTickCount();
 
         if (st != IPROAI_STATUS_NO_ERROR) {
+            DET_NPU_EXIT();
             s_stats.errors++;
             IPRO_LOGE(LOG_TAG, "NPU compute failed (status %d)", (int)st);
         } else {
             uint8_t *data = iproai_getInputBuffer(s_hdl);
-            if (!data || yolov8_process_6out(&s_cfg, net, data, &raw) != 0) {
+            /* The outputs live in the work buffer, which another model may share. */
+            const int decoded = data ? yolov8_process_6out(&s_cfg, net, data, &raw) : -1;
+            DET_NPU_EXIT();
+            if (decoded != 0) {
                 s_stats.errors++;
                 IPRO_LOGE(LOG_TAG, "box decode failed");
             } else {

@@ -560,6 +560,30 @@ dma_ch_handle_t dma_request_channel(uint32_t req, uint8_t dir,
     return NULL;
 }
 
+dma_ch_handle_t dma_reserve_channel(int dma_id, int dma_ch, const char *owner)
+{
+    if ((unsigned)dma_id >= DMA_ID_MAX || (unsigned)dma_ch >= DMA_MAX_INDEX) {
+        return NULL;
+    }
+    alloc_lazy_init();
+    alloc_lock();
+    struct dma_channel_slot *s = &s_alloc_table[dma_id][dma_ch];
+    if (s->in_use) {
+        printf("dma_alloc: ch%d already owned by %s, %s cannot reserve it\n", dma_ch,
+               s->owner ? s->owner : "?", owner ? owner : "?");
+        alloc_unlock();
+        return NULL;
+    }
+    /* Taken out of the pool only: the raw-API owner configures and attaches it. */
+    s->in_use = 1;
+    s->req = DMA_REQUEST_NONE;
+    s->dir = DMA_MEMORY_TO_MEMORY;
+    s->refcount = 1;
+    s->owner = owner;
+    alloc_unlock();
+    return &s->handle;
+}
+
 void dma_release_channel(dma_ch_handle_t h)
 {
     if (!h) return;

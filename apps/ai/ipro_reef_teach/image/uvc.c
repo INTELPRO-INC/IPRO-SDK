@@ -48,6 +48,16 @@
 #include "usbd_cdc.h"
 #include "uvc_teach_link.h"
 #endif
+/* The shell console as a second function of this device (usb_console in attach
+ * mode: interfaces 2/3, EP 0x84/0x05/0x86), for boards whose UART pins are in
+ * use - the thermal fusion build gives GPIO20 to the Lepton's SPI. */
+#if defined(CONFIG_DEBUG_CONSOLE_USB_ATTACH) && !defined(CONFIG_UVC_TEACH)
+#define UVC_CONSOLE_CDC 1
+#include "usbd_cdc.h"
+#include "usb_console.h"
+#else
+#define UVC_CONSOLE_CDC 0
+#endif
 
 #define VIDEO_IN_EP 0x81
 
@@ -98,6 +108,10 @@
 #define USB_CDC_DESC_SIZ   CDC_ACM_DESCRIPTOR_LEN
 #define USB_INTF_COUNT     0x04
 #define USBD_PID           0x0705
+#elif UVC_CONSOLE_CDC
+#define USB_CDC_DESC_SIZ   CDC_ACM_DESCRIPTOR_LEN
+#define USB_INTF_COUNT     0x04
+#define USBD_PID           0x0731
 #else
 #define USB_CDC_DESC_SIZ   0
 #define USB_INTF_COUNT     0x02
@@ -145,6 +159,9 @@ static const uint8_t video_descriptor[] = {
     CDC_ACM_DESCRIPTOR_INIT(UVC_TEACH_LINK_FIRST_INTF, UVC_TEACH_LINK_INT_EP, UVC_TEACH_LINK_OUT_EP,
                             UVC_TEACH_LINK_IN_EP, UVC_TEACH_LINK_MPS, 0x00),
 #endif
+#if UVC_CONSOLE_CDC
+    CDC_ACM_DESCRIPTOR_INIT(0x02, 0x86, 0x05, 0x84, 64, 0x00),
+#endif
 
     /* String 0: Language ID */
     USB_LANGID_INIT(USBD_LANGID_STRING),
@@ -172,11 +189,20 @@ static const uint8_t video_descriptor[] = {
     'C', 0x00, ' ', 0x00, 'C', 0x00, 'a', 0x00,
     'm', 0x00,
     /* String 3: Serial */
+#if UVC_CONSOLE_CDC
+    /* "CON0001": macOS then names the console port /dev/cu.usbmodemCON0001<n>,
+     * which the USB update scripts look for. */
+    0x10,                       /* bLength */
+    USB_DESCRIPTOR_TYPE_STRING, /* bDescriptorType */
+    'C', 0x00, 'O', 0x00, 'N', 0x00, '0', 0x00,
+    '0', 0x00, '0', 0x00, '1', 0x00,
+#else
     0x16,                       /* bLength */
     USB_DESCRIPTOR_TYPE_STRING, /* bDescriptorType */
     '2', 0x00, '0', 0x00, '2', 0x00, '5', 0x00,
     '0', 0x00, '1', 0x00, '0', 0x00, '1', 0x00,
     '0', 0x00, '0', 0x00,
+#endif
     /* Terminator */
     0x00
 };
@@ -196,6 +222,8 @@ void usbd_event_handler(uint8_t event)
 {
 #ifdef CONFIG_UVC_TEACH
     uvc_teach_link_event(event);
+#elif UVC_CONSOLE_CDC
+    usb_console_notify_event(event);
 #else
     (void)event;            /* nothing to do for the camera alone */
 #endif
@@ -333,6 +361,15 @@ void uvc_init(void)
      * the cable attached, so detach (pull-up off) long enough for the host to
      * notice before attaching again; otherwise it keeps the old device and
      * never configures this one. Task context: the scheduler is running. */
+    usb_dc_deinit();
+    vTaskDelay(pdMS_TO_TICKS(300));
+#endif
+#if UVC_CONSOLE_CDC
+    if (usb_console_attach() != 0) {
+        printf("[UVC] console CDC attach failed\r\n");
+    }
+    /* After a USB update the cable stays attached across the reset: drop the
+     * pull-up long enough for the host to notice, as the Teach build does. */
     usb_dc_deinit();
     vTaskDelay(pdMS_TO_TICKS(300));
 #endif

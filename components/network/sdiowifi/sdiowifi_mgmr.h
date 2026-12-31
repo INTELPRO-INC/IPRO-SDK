@@ -82,4 +82,12 @@ int sdiowifi_update_tx_credit(struct sdiowifi_tx_buf *tb);
  */
 int sdiowifi_mgmr_ps_prepare(void);
 
+/* Runs at the end of the host ready handling. */
+#if defined(CONFIG_IF_WIFI_LPKA_HOLD) && CONFIG_IF_WIFI_LPKA_HOLD > 0
+void lpka_hold_release(void);
+#define SDIOWIFI_READY_HOOK() lpka_hold_release()
+#else
+#define SDIOWIFI_READY_HOOK() do { } while (0)
+#endif
+
 #endif /* __SDIOWIFI_MGMR_H__ */

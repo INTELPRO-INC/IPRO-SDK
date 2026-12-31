@@ -23,6 +23,33 @@
 
 #define SHA_ID SEC_ENG_SHA_ID0
 
+/*
+ * One SHA engine serves every task that hashes: mbedTLS (TLS, OpenThread's
+ * HMAC key derivation, the random number generator), the OTA core, an
+ * application's own checks. A driver call writes the engine's link address
+ * and then triggers it; another task's call in between makes both hashes
+ * wrong. So every driver call below runs with interrupts off. That is the
+ * HAL's lock (as for flash_write()): it needs no RTOS, and an ISR or code
+ * that runs before the scheduler may hash too.
+ *
+ * An update is fed to the engine SHA_LOCK_CHUNK bytes per locked call, which
+ * bounds how long interrupts stay off. LINK mode keeps the running state in
+ * the handle, so calls on different handles may interleave between chunks.
+ * DIRECT mode keeps it in the engine: a DIRECT hash needs the engine to
+ * itself from sec_hash_init_ex() to sec_hash_finish().
+ */
+#define SHA_LOCK_CHUNK 4096u
+
+static inline uint32_t sha_engine_lock(void)
+{
+    return __irq_save();
+}
+
+static inline void sha_engine_unlock(uint32_t flags)
+{
+    __irq_restore(flags);
+}
+
 /**
  * @brief Get driver SHA type from HAL hash type
  */
@@ -108,6 +135,8 @@ int sec_hash_init_ex(sec_hash_handle_t *handle, sec_hash_mode_t mode, uint8_t ty
 
     //Sec_Eng_Group0_Request_SHA_Access();
 
+    uint32_t flags = sha_engine_lock();
+
     if (mode == SEC_HASH_MODE_DIRECT) {
         /* Direct mode: disable link mode first, then use driver API */
         Sec_Eng_SHA_Disable_Link(SHA_ID);
@@ -147,6 +176,8 @@ int sec_hash_init_ex(sec_hash_handle_t *handle, sec_hash_mode_t mode, uint8_t ty
                                      (uint32_t *)nc_shaBuf, (uint32_t *)nc_shaPadding);
         }
     }
+
+    sha_engine_unlock(flags);
 
     return 0;
 }
@@ -213,21 +244,34 @@ int sec_hash_update(sec_hash_handle_t *handle, const void *buffer, uint32_t size
 
     /* The driver returns TIMEOUT when the engine stays busy, and ERROR for
      * input it cannot take (direct-mode SHA-384/512 needs 8-byte aligned
-     * input); the hash state is then unusable. */
-    if (handle->mode == SEC_HASH_MODE_DIRECT) {
-        /* Direct mode: use driver API */
-        if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
-            ret = Sec_Eng_SHA512_Update(&handle->sha512_ctx, SHA_ID, (uint8_t *)buffer, size);
+     * input); the hash state is then unusable. Chunks of SHA_LOCK_CHUNK
+     * (a multiple of 8) keep that alignment. */
+    const uint8_t *in = (const uint8_t *)buffer;
+
+    ret = SUCCESS;
+    while (size > 0 && ret == SUCCESS) {
+        uint32_t n = (size < SHA_LOCK_CHUNK) ? size : SHA_LOCK_CHUNK;
+        uint32_t flags = sha_engine_lock();
+
+        if (handle->mode == SEC_HASH_MODE_DIRECT) {
+            /* Direct mode: use driver API */
+            if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
+                ret = Sec_Eng_SHA512_Update(&handle->sha512_ctx, SHA_ID, (uint8_t *)in, n);
+            } else {
+                ret = Sec_Eng_SHA256_Update(&handle->sha256_ctx, SHA_ID, (uint8_t *)in, n);
+            }
         } else {
-            ret = Sec_Eng_SHA256_Update(&handle->sha256_ctx, SHA_ID, (uint8_t *)buffer, size);
+            /* Link mode: use link API */
+            if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
+                ret = Sec_Eng_SHA512_Link_Update(&handle->link.sha512_link_ctx, SHA_ID, in, n);
+            } else {
+                ret = Sec_Eng_SHA256_Link_Update(&handle->link.sha256_link_ctx, SHA_ID, in, n);
+            }
         }
-    } else {
-        /* Link mode: use link API */
-        if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
-            ret = Sec_Eng_SHA512_Link_Update(&handle->link.sha512_link_ctx, SHA_ID, buffer, size);
-        } else {
-            ret = Sec_Eng_SHA256_Link_Update(&handle->link.sha256_link_ctx, SHA_ID, buffer, size);
-        }
+
+        sha_engine_unlock(flags);
+        in += n;
+        size -= n;
     }
 
     return (ret == SUCCESS) ? 0 : -1;
@@ -259,6 +303,8 @@ int sec_hash_finish(sec_hash_handle_t *handle, void *buffer)
                                        sizeof(SEC_Eng_SHA_Link_Config_Type));
     }
 
+    uint32_t flags = sha_engine_lock();
+
     if (handle->mode == SEC_HASH_MODE_DIRECT) {
         /* Direct mode: use driver API */
         if (handle->type == SEC_HASH_SHA384 || handle->type == SEC_HASH_SHA512) {
@@ -274,6 +320,8 @@ int sec_hash_finish(sec_hash_handle_t *handle, void *buffer)
             drv_ret = Sec_Eng_SHA256_Link_Finish(&handle->link.sha256_link_ctx, SHA_ID, buffer);
         }
     }
+
+    sha_engine_unlock(flags);
 
     /* An engine timeout leaves a partial or stale digest in buffer */
     if (drv_ret != SUCCESS) {

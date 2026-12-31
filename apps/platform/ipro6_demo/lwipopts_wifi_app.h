@@ -55,5 +55,16 @@
  * turn it on only to answer "which blocks are still held, and who took them". */
 #define LWIP_MEM_TRACE                  0
 
+/* SNTP writes the wall clock. Without this lwIP's sntp.c receives the time
+ * and drops it (its default SNTP_SET_SYSTEM_TIME is empty), and time() stays
+ * at the seconds since boot. settimeofday() comes from freertos_posix, so
+ * only builds that have it (defconfig_ipro6_cloud) get the hook. */
+#ifdef CONFIG_COMPONENTS_FREERTOS_POSIX_ENABLE
+#include <sys/time.h>
+#define SNTP_SET_SYSTEM_TIME(sec)   do { \
+    struct timeval sntp_tv_ = { .tv_sec = (sec), .tv_usec = 0 }; \
+    settimeofday(&sntp_tv_, NULL); \
+} while (0)
+#endif
 
 #endif /* LWIPOPTS_WIFI_APP_H_ */

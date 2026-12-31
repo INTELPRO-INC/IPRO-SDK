@@ -468,7 +468,7 @@ void ATTR_TCM_SECTION EF_Ctrl_Read_Device_Info(Efuse_Device_Info_Type *deviceInf
  * word 0x58, value [7:0], parity [8], enable [9]), sized for the 8-bit AON
  * XTAL HF capcode. The slot API below comes from the BL70x driver, where a
  * 6-bit code had three slots; its IPRO7 port wrote one layout and read
- * another (tracker/ipro7#435). Slot 0 is now the "xtal" trim. Slots 1 and 2
+ * another. Slot 0 is now the "xtal" trim. Slots 1 and 2
  * have no storage on IPRO7 - bits [29:20] of the same word are the factory
  * psram_trim - so they read as "not empty" and refuse writes.
  */

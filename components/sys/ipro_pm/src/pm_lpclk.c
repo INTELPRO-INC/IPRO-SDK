@@ -89,13 +89,23 @@ volatile uint32_t ipro_pm_lpclk_edge_timeouts;
  * -----------------------------------------------------------------------*/
 
 /* MTIME counts for RTC ticks at a given RTC error: nominal
- * ticks * 4e6 / 32768 = ticks * 15625 / 128, slowed by ppm. */
+ * ticks * 4e6 / 32768 = ticks * 15625 / 128, divided by (1 + ppm).
+ *
+ * Divided, not "less ppm": that is the same to within ppm squared, which is
+ * nothing for a trimmed RC32K (a few thousand ppm) and 2.7 % for one without
+ * its eFuse trim (IPRO7 EVB, 2026-11-16: -164,000 ppm). MTIME was then written
+ * forward 2.7 % short after every PDS - 460 ms in a sleep of 17 s - while
+ * pm_lpclk_us_to_ticks_ppm(), the other way, is exact. */
 uint64_t pm_lpclk_ticks_to_counts_ppm(uint64_t ticks, int32_t ppm)
 {
     uint64_t nominal = (ticks * 15625U) / 128U;
-    int64_t adj = ((int64_t)nominal * (int64_t)ppm) / 1000000;
+    int64_t rate = INT64_C(1000000) + (int64_t)ppm;
 
-    return (uint64_t)((int64_t)nominal - adj);
+    if ((rate <= 0) || (nominal > (UINT64_MAX / 1000000U))) {
+        /* (no such clock; or a span of 50 days and more: the estimate) */
+        return (uint64_t)((int64_t)nominal - (((int64_t)nominal * (int64_t)ppm) / 1000000));
+    }
+    return (nominal * 1000000U) / (uint64_t)rate;
 }
 
 uint64_t pm_lpclk_us_to_ticks_ppm(uint64_t us, int32_t ppm)

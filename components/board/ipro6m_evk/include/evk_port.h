@@ -57,8 +57,8 @@
 
 /* Pad helpers (evk.c). They program the GLB pad registers directly: GLB_GPIO_Write() refuses pads
  * that the eFuse package field (device_info) says are not bonded out, and an IPRO6M whose eFuse
- * still reads QFN40 would silently lose the LCD reset, the backlight and the camera control lines
- * (tracker/ipro6#75). evk_info_read() reports that case. */
+ * still reads QFN40 would silently lose the LCD reset, the backlight and the camera control lines.
+ * evk_info_read() reports that case. */
 void evk_pad_out(uint8_t pin, int level);
 void evk_pad_in(uint8_t pin, int pull_up, int pull_down);
 int  evk_pad_read(uint8_t pin);

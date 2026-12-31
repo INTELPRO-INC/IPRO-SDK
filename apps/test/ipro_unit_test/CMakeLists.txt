@@ -156,6 +156,10 @@ if (CONFIG_TEST_HAL_ADC)
     target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_hal_adc.c)
 endif()
 
+if (CONFIG_TEST_BSP_BOARD)
+    target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bsp_board.c)
+endif()
+
 # =============================================================================
 # HW Crypto Engine Tests (TEST_GROUP_CRYPTO)
 # =============================================================================

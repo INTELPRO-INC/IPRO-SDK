@@ -50,18 +50,13 @@ static inline __attribute__((always_inline)) void lp_aon_stamp(uint32_t tag, uin
 
 #define LP_AON_WDT_MASK_MAX  20u
 
-/* Uses the smallest timeout >= Kconfig above 2 x sleep_us; a sleep
- * too long for the largest timeout leaves it stopped. */
-static inline __attribute__((always_inline)) void lp_aon_wdt_start(uint64_t sleep_us)
+/* Restarts the watchdog with timeout 2^(n + 1) / 32768 s; n above
+ * LP_AON_WDT_MASK_MAX leaves it stopped. */
+static inline __attribute__((always_inline)) void lp_aon_wdt_arm(uint32_t n)
 {
     volatile uint32_t *r = (volatile uint32_t *)LP_AON_WDT_REG;
     uint32_t v = *r & ~(LP_AON_WDT_EN | LP_AON_WDT_KICK);
-    uint32_t n = CONFIG_LP_AON_WDT_MASK_BIT;
 
-    while (n <= LP_AON_WDT_MASK_MAX
-           && (1000000ull << (n + 1)) / 32768u <= 2u * sleep_us) {
-        n++;
-    }
     *r = v;
     if (n > LP_AON_WDT_MASK_MAX) {
         return;
@@ -70,6 +65,19 @@ static inline __attribute__((always_inline)) void lp_aon_wdt_start(uint64_t slee
     v = (v & ~LP_AON_WDT_MASK_MSK) | (n << LP_AON_WDT_MASK_POS);
     *r = v | LP_AON_WDT_EN;
     *r = v | LP_AON_WDT_EN | LP_AON_WDT_KICK;
+}
+
+/* Uses the smallest timeout >= Kconfig above 2 x sleep_us; a sleep
+ * too long for the largest timeout leaves it stopped. */
+static inline __attribute__((always_inline)) void lp_aon_wdt_start(uint64_t sleep_us)
+{
+    uint32_t n = CONFIG_LP_AON_WDT_MASK_BIT;
+
+    while (n <= LP_AON_WDT_MASK_MAX
+           && (1000000ull << (n + 1)) / 32768u <= 2u * sleep_us) {
+        n++;
+    }
+    lp_aon_wdt_arm(n);
 }
 
 static inline __attribute__((always_inline)) void lp_aon_wdt_kick(void)

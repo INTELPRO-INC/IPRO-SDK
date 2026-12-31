@@ -47,6 +47,14 @@ extern "C" {
  */
 void device_serial_get(uint8_t out[8]);
 
+/**
+ * Persist @p in as the serial (restoring a board's identity after its
+ * easyflash area was wiped). Rejects a multicast value. Takes effect on the
+ * next boot — the USB descriptor and OpenThread already hold the current one.
+ * Returns 0, or -1 if invalid or not saved.
+ */
+int device_serial_set(const uint8_t in[8]);
+
 #ifdef __cplusplus
 }
 #endif

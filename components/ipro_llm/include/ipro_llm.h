@@ -41,7 +41,7 @@ extern "C" {
 #endif
 
 #define IPRO_LLM_MAX_CALLS   4
-#define IPRO_LLM_MAX_ARGS    4
+#define IPRO_LLM_MAX_ARGS    6      /* make_drink of the voice panel demo has 6 */
 #define IPRO_LLM_MAX_NEW     40     /* generated tokens, as the Python decoder */
 #define IPRO_LLM_MAX_PROMPT  128    /* prompt tokens, special tokens included */
 

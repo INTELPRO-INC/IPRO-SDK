@@ -2,12 +2,12 @@
  * Copyright (c) 2026 INTELPRO
  * SPDX-License-Identifier: Apache-2.0
  *
- * Zephyr system timer on the IPRO7's Nuclei private systimer.
+ * Zephyr system timer on the IPRO7's private systimer.
  *
  * The algorithm is Zephyr's drivers/timer/riscv_machine_timer.c (64-bit
  * free-running mtime, single mtimecmp, tickless). The register base comes
  * from ipro_systimer_base() (MIRGB_INFO + 0x30000) instead of the device
- * tree, and the Nuclei MTIMECTL register is used to make sure the counter
+ * tree, and the MTIMECTL register is used to make sure the counter
  * is running. mtime ticks at SYS_CLOCK_HW_CYCLES_PER_SEC (4 MHz).
  */
 

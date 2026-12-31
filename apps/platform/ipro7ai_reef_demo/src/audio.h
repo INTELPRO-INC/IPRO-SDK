@@ -88,14 +88,27 @@ int  audio_usbhost(void);
 /** Called for every frame `audio_usbhost` passes through (weak, pass-through). */
 void audio_usbhost_process(int16_t *pcm, uint32_t n);
 
+/** USB speaker: until `spk stop` the board is a 48 kHz stereo UAC speaker
+ *  (it also offers a microphone stream, unused); what the host plays is mixed
+ *  to mono, low-passed, converted to the DAC's 32 kHz by audio_asrc with the
+ *  host-vs-DAC clock drift trimmed out, and played on `route`. The host's
+ *  volume slider and mute act on the board; `max_pct` caps the level (the
+ *  speaker amplifier overdrives near full scale). The RGB LED is green. */
+int  audio_usbspk(audio_route_t route, uint32_t max_pct);
+
 typedef struct {
-    uint32_t opens;       /* times the host opened the stream */
-    uint32_t samples;     /* sent since the last open */
-    uint32_t lows;        /* frames with the UAC queue below one segment */
-    int32_t  level;       /* UAC queue, samples (the controller holds ~1800) */
+    uint32_t opens;       /* times the host opened the stream (spk: playback starts) */
+    uint32_t samples;     /* sent since the last open (spk: samples to the DAC) */
+    uint32_t lows;        /* frames with the UAC queue below one segment (spk: underruns) */
+    int32_t  level;       /* UAC queue, samples (spk: 48 kHz FIFO, holds ~USBSPK_TARGET) */
     int32_t  trim_x100;   /* resampler trim, ppm x 100 */
-    uint32_t rx;          /* host mode: samples the host played into the board */
-    uint32_t rx_drop;     /* host mode: of those, lost to a full buffer */
+    uint32_t rx;          /* host / spk mode: samples the host played into the board */
+    uint32_t rx_drop;     /* host / spk mode: of those, lost to a full buffer */
+    int32_t  vol_db;      /* spk mode: host volume, dB (0 = full) */
+    bool     mute;        /* spk mode: host mute */
+    uint32_t dac_written; /* spk mode: samples handed to the DAC, silence included */
+    uint32_t dac_played;  /* spk mode: DAC samples played (DMA segments x segment size) */
+    uint32_t dac_stale;   /* spk mode: DMA segments started before the writer refilled them */
 } audio_usbmic_stats_t;
 
 void audio_usbmic_stats(audio_usbmic_stats_t *st);

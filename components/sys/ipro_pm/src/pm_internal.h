@@ -59,6 +59,7 @@ void pm_core_devices_resume_late_defer(void);
 void pm_core_auto_max_set(ipro_pm_mode_t mode);
 ipro_pm_mode_t pm_core_auto_max_get(void);
 uint32_t pm_core_reasons_dump(pm_reason_view_t *out, uint32_t max);
+TickType_t pm_core_hold_ticks_left(void);
 
 /* ---- FreeRTOS port (pm_freertos.c) ---- */
 void pm_port_init(void);

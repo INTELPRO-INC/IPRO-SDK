@@ -488,6 +488,16 @@ int __attribute__((section(".tcm_code"))) ipro_dual_stack_peer_input(void *pkt, 
     return upload_to_host((struct pbuf *)pkt, true);
 }
 
+#ifdef CONFIG_IF_WIFI_LPKA
+extern bool lpka_frame_is_local(const void *pkt);
+#endif
+#ifdef CONFIG_IF_WIFI_LPKA_MQTT
+extern int lpka_mqtt_route(const void *pkt);
+#endif
+#if defined(CONFIG_IF_WIFI_LPKA_HOLD) && CONFIG_IF_WIFI_LPKA_HOLD > 0
+extern bool lpka_hold_take(void *pkt);
+#endif
+
 static void *eth_input_hook(bool is_sta, void *pkt, void *arg)
 {
     struct pbuf *p = (struct pbuf *)pkt;
@@ -529,6 +539,23 @@ static void *eth_input_hook(bool is_sta, void *pkt, void *arg)
     input_emb = false;
     input_host = true;
 #endif
+#ifdef CONFIG_IF_WIFI_LPKA_MQTT
+    if (is_sta) {
+        int to = lpka_mqtt_route(p);
+
+        /* 1 = device only, 2 = device and host (lpka.h) */
+        if (to) {
+            input_emb = true;
+            input_host = (to == 2);
+        }
+    }
+#endif
+#ifdef CONFIG_IF_WIFI_LPKA
+    if (is_sta && lpka_frame_is_local(p)) {
+        input_emb = true;
+        input_host = false;
+    }
+#endif
     // TODO Add custom filter here
     // Example of handling some TCP traffic in emb:
 #ifdef CONF_SDIOWIFI_TEST
@@ -562,6 +589,9 @@ static void *eth_input_hook(bool is_sta, void *pkt, void *arg)
         if (ret) {
             /* printf("RX FRM swdesc %p failed, drop\r\n", swdesc); */
             sdio_upld_fail++;
+#if defined(CONFIG_IF_WIFI_LPKA_HOLD) && CONFIG_IF_WIFI_LPKA_HOLD > 0
+            if (ret != IPRO_MSG_ERR_HOST_NOT_READY || !lpka_hold_take(p))
+#endif
             pbuf_free(p);
         }
     }

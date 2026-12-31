@@ -196,6 +196,41 @@ void pm_ldo11_rt_set(uint8_t sel);
  */
 void pm_ldo11_use_ext_dcdc(void);
 
+/*
+ * External core DCDC switched by a GPIO (CONFIG_LP_EXT_DCDC_EN_GPIO, IPRO6).
+ * Without that option every call below is a no-op, so callers need no #if.
+ *
+ * The rule all of them keep: the core never runs on LDO11 at 1.00 V. LDO11
+ * SOC goes to 1.10 V before the DCDC is switched off, and only drops to
+ * 1.00 V once the DCDC has been switched on and given time to start.
+ */
+
+/** @brief DCDC on: LDO11 to 1.10 V, GPIO high, wait, LDO11 SOC/RT to 1.00 V. */
+void pm_ext_dcdc_on(void);
+
+/** @brief DCDC off: LDO11 SOC stepped to 1.10 V, RT to rt_code, then GPIO low. */
+void pm_ext_dcdc_off(uint8_t rt_code);
+
+/** @brief Called by every hibernate entry: DCDC off, LDO11 at 1.10 V. */
+void pm_ext_dcdc_before_hbn(void);
+
+/** @brief Called by PDS entry: keep policy = LDO11 SOC to 1.10 V only;
+ *         off policy = pm_ext_dcdc_off(CONFIG_LP_LDO11_RT_SEL). */
+void pm_ext_dcdc_before_pds(void);
+
+/** @brief Called on every full-firmware PDS wake: back to the run state. */
+void pm_ext_dcdc_after_wake(void);
+
+/** @brief PDS policy: 1 = keep the DCDC on through PDS, 0 = switch it off. */
+void pm_ext_dcdc_set_pds_keep(uint8_t keep);
+
+/**
+ * @brief Report the state for the shell.
+ * @return 0 when the GPIO control is built in, -1 when it is not.
+ */
+int pm_ext_dcdc_get_state(uint8_t *pin, uint8_t *level, uint8_t *pds_keep,
+                          uint8_t *soc_code, uint8_t *rt_code);
+
 /**
  * @brief Pick the 32 kHz source and hand ownership of it to the caller.
  *

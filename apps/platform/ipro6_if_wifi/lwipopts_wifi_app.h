@@ -63,4 +63,14 @@
  * tuning has a place that actually takes effect; add overrides above the
  * #endif and verify the effect in the ELF, not just in the source. */
 
+#ifdef CONFIG_IF_WIFI_LPKA_MQTT
+/* SNTP sets the wall clock through settimeofday() (freertos_posix). */
+#include <sys/time.h>
+#define SNTP_SET_SYSTEM_TIME_US(sec, us)   do { \
+    struct timeval sntp_tv_ = { .tv_sec = (sec), .tv_usec = (us) }; \
+    settimeofday(&sntp_tv_, NULL); \
+} while (0)
+#define SNTP_SET_SYSTEM_TIME(sec)   SNTP_SET_SYSTEM_TIME_US(sec, 0)
+#endif
+
 #endif /* LWIPOPTS_WIFI_APP_H_ */

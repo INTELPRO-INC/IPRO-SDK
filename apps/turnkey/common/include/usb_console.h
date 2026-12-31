@@ -61,6 +61,15 @@ int usb_console_init(void);
 /** True once the USB host has configured the device (port enumerated). */
 bool usb_console_is_connected(void);
 
+/**
+ * Wait until everything printed so far has been handed to the USB endpoint.
+ * The console ring is 4 KB and drops its oldest bytes when full, so a burst of
+ * output longer than that (a test report) calls this between parts.
+ *
+ * @return 0 when drained, -1 on timeout or when no host is configured.
+ */
+int usb_console_drain(uint32_t timeout_ms);
+
 #ifdef __cplusplus
 }
 #endif

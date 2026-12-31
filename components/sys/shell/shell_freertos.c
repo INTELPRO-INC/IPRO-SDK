@@ -262,7 +262,12 @@ void shell_init_with_task(int uart_index)
 
 void shell_exe_cmd(uint8_t *cmd, uint16_t len)
 {
+    /* Called from task context while the UART RX ISR may be writing shell_rb
+     * too (two producers on an SPSC ring): mask interrupts around the write so
+     * the bytes cannot interleave. Nests safely with shell_rb_lock(). */
+    UBaseType_t key = portSET_INTERRUPT_MASK_FROM_ISR();
     Ring_Buffer_Write(&shell_rb, cmd, len);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(key);
     shell_release_sem();
 }
 

@@ -98,6 +98,10 @@ osource "components/3rdparty/tflm/Kconfig"
 
 # wslay - WebSocket Library
 
+# AWS IoT embedded libraries (coreMQTT, coreJSON, Device Shadow)
+
+# TuyaOpen cloud client
+
 # protobuf-c - Protocol Buffers runtime
 
 # esp_hosted - ESP-Hosted SPI Wi-Fi co-processor (vendored from

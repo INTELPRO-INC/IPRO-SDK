@@ -38,7 +38,7 @@
 
 #include <generated/autoconf.h>
 
-/* tracker/ipro6#74: lwIP's DHCP address-conflict check (DHCP_DOES_ARP_CHECK, on by default) sends two
+/* lwIP's DHCP address-conflict check (DHCP_DOES_ARP_CHECK, on by default) sends two
  * ARP probes 500 ms apart after the ACK, ~0.95 s on every connect. CONFIG_BENCH_DHCP_NO_ARP_CHECK=y
  * drops it: faster, but the board no longer detects an address that is already in use. */
 #ifdef CONFIG_BENCH_DHCP_NO_ARP_CHECK

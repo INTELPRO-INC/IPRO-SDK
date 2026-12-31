@@ -101,6 +101,55 @@ if (CONFIG_WIFI6 OR CONFIG_BLUETOOTH_LE_ENABLE)
     target_sources(app PRIVATE wl_board_cfg.c)
 endif()
 
+# Host-sleep keepalive over the SDIO bridge
+if (CONFIG_IF_WIFI_LPKA)
+    target_sources(app PRIVATE lpka.c)
+endif()
+
+# MQTT wake path: AWS-only mbedTLS config for every component, Root CA header
+if (CONFIG_IF_WIFI_LPKA_MQTT)
+    target_sources(app PRIVATE lpka_mqtt.c)
+    if (CONFIG_IF_WIFI_LPKA_HOLD GREATER 0)
+        target_sources(app PRIVATE lpka_hold.c)
+    endif()
+    __component_add_include_dirs(mqtt_tls)
+    target_include_directories(app PRIVATE ${CMAKE_SOURCE_DIR}/components/cloud/src)
+endif()
+
+# MQTT sleep in DTIM PDS: ipro6_demo's low-power framework and the lp_fw blob
+if (CONFIG_IF_WIFI_LPKA_LPFW)
+    set(LP_DEMO_DIR ${CMAKE_SOURCE_DIR}/apps/platform/ipro6_demo/demo/soc/lowpower)
+    __component_add_include_dirs(${LP_DEMO_DIR})
+    target_sources(app PRIVATE
+        ${LP_DEMO_DIR}/lp_demo.c
+        ${LP_DEMO_DIR}/lp_demo_cli.c
+        ${LP_DEMO_DIR}/lp_tcpdtim.c
+        ${LP_DEMO_DIR}/lp_tickless.c
+    )
+    set(LPKA_LPFW_DIR ${CMAKE_SOURCE_DIR}/apps/platform/ipro6_lpfw)
+    if(EXISTS ${LPKA_LPFW_DIR}/Makefile)
+        set(LPKA_LPFW_BIN ${LPKA_LPFW_DIR}/build/ipro6_lpfw.bin)
+        add_custom_target(lpka_lpfw_image ALL
+            COMMAND make -C ${LPKA_LPFW_DIR} CROSS=${CROSS_COMPILE} LP_AGGRESSIVE=
+            BYPRODUCTS ${LPKA_LPFW_BIN}
+            COMMENT "Building lp_fw Stage-1 image -> ${LPKA_LPFW_BIN}"
+            VERBATIM
+        )
+    else()
+        set(LPKA_LPFW_BIN ${CMAKE_SOURCE_DIR}/bsp/hal/lp_framework/ipro6/prebuilt/ipro6_lpfw.bin)
+    endif()
+    set(LPFW_BIN ${LPKA_LPFW_BIN})
+    set(LPKA_LPFW_BLOB_S ${CMAKE_CURRENT_BINARY_DIR}/lpka_lpfw_blob.S)
+    configure_file(${LP_DEMO_DIR}/lpfw_blob.S.in ${LPKA_LPFW_BLOB_S} @ONLY)
+    add_library(lpka_lpfw_blob STATIC ${LPKA_LPFW_BLOB_S})
+    set_source_files_properties(${LPKA_LPFW_BLOB_S} PROPERTIES OBJECT_DEPENDS "${LPKA_LPFW_BIN}")
+    if(TARGET lpka_lpfw_image)
+        add_dependencies(lpka_lpfw_blob lpka_lpfw_image)
+    endif()
+    set_property(GLOBAL APPEND PROPERTY SDK_LIBS lpka_lpfw_blob)
+    set_property(GLOBAL APPEND PROPERTY SDK_WHOLE_ARCHIVE_LIBS lpka_lpfw_blob)
+endif()
+
 set_property(GLOBAL APPEND PROPERTY SDK_LIBS app)
 # Force whole-archive linking for app to include shell commands from demo files
 set_property(GLOBAL APPEND PROPERTY SDK_WHOLE_ARCHIVE_LIBS app)

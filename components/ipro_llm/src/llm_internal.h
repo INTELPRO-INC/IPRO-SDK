@@ -40,6 +40,8 @@
 #define LLM_MAX_HEAD_DIM    64
 #define LLM_MAX_HEADS       8
 #define LLM_MAX_TEXT        512     /* request bytes after normalisation */
+#define LLM_WORD_PIECES     0xFFFFu /* TOKN byte_base of a syllable vocabulary */
+#define LLM_UNK_ID          3u      /* <unk>, tokenizer/common.py */
 #define LLM_CTX             (IPRO_LLM_MAX_PROMPT + IPRO_LLM_MAX_NEW)
 #define LLM_MAX_TOOLS       32
 #define LLM_MAX_GRAM_ARGS   64

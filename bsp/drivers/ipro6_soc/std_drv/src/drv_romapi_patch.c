@@ -3587,3 +3587,47 @@ int ATTR_CLOCK_SECTION HBN_Power_On_Xtal_32K(void)
 
     return SUCCESS;
 }
+
+#ifdef CONFIG_HAL_LP
+/* Not in the ROM driver table; used by the low-power framework (hal_lp).
+ * Same code as drv_pds.c. */
+int ATTR_TCM_SECTION PDS_Wakeup_Src_En(PDS_WAKEUP_SRC_Type src, int enable)
+{
+    uint32_t tmpVal;
+
+    if ((uint32_t)src >= PDS_CR_PDS_WAKEUP_SRC_EN_LEN) {
+        return ERROR;
+    }
+
+    tmpVal = readl(PDS_BASE + PDS_INT_OFFSET);
+    if (enable) {
+        tmpVal |= (1U << (PDS_CR_PDS_WAKEUP_SRC_EN_POS + (uint32_t)src));
+    } else {
+        tmpVal &= ~(1U << (PDS_CR_PDS_WAKEUP_SRC_EN_POS + (uint32_t)src));
+    }
+    writel(tmpVal, PDS_BASE + PDS_INT_OFFSET);
+
+    return SUCCESS;
+}
+
+int ATTR_TCM_SECTION PDS_Wakeup_Src_En_DisableAll(void)
+{
+    uint32_t tmpVal;
+
+    tmpVal = readl(PDS_BASE + PDS_INT_OFFSET);
+    tmpVal &= PDS_CR_PDS_WAKEUP_SRC_EN_UMSK;
+    writel(tmpVal, PDS_BASE + PDS_INT_OFFSET);
+
+    return SUCCESS;
+}
+
+int ATTR_TCM_SECTION PDS_Set_All_GPIO_IntClear(void)
+{
+    PDS_Set_GPIO_Pad_IntClr(PDS_GPIO_INT_SET_1_GPIO0_GPIO7);
+    PDS_Set_GPIO_Pad_IntClr(PDS_GPIO_INT_SET_2_GPIO8_GPIO15);
+    PDS_Set_GPIO_Pad_IntClr(PDS_GPIO_INT_SET_3_GPIO20_GPIO27);
+    PDS_Set_GPIO_Pad_IntClr(PDS_GPIO_INT_SET_4_GPIO28_GPIO34);
+
+    return SUCCESS;
+}
+#endif

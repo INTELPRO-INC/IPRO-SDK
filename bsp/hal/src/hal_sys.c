@@ -694,7 +694,7 @@ int hal_rc32k_force_cal(void) { return -1; }
 /* Atomically clear MIE in mstatus and return prior MIE bit. RISC-V csrrci
  * encodes a 5-bit immediate; MSTATUS_MIE = 0x8 fits. Use unsigned long so
  * the operand matches XLEN (64 bits on RV64). Pure inline-asm so no
- * header dependency on Nuclei/CMSIS CSR helpers. */
+ * header dependency on NMSIS/CMSIS CSR helpers. */
 static inline unsigned long rc32k_irq_save_disable(void)
 {
     unsigned long prev;

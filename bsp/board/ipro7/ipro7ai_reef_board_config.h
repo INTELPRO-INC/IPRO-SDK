@@ -56,7 +56,9 @@
  *            SW5 (GPIO11).
  *   Header   J_IO 2x12 0.1": rails, reset, BOOT, UART, the SDIO lines and
  *            GPIO14/15/18/19/27.
- *   Debug    U6 SH1.0 6-pin wafer: UART0 + DTR->BOOT and RTS->RESET (1k each),
+ *   Display  None on the board. The standard LCD is the Waveshare 3.5inch
+ *            RPi LCD (G) plugged on the V4's 40-pin header (BOARD_LCD_*).
+ *   Debug   U6 SH1.0 6-pin wafer: UART0 + DTR->BOOT and RTS->RESET (1k each),
  *            so a probe can enter download mode without touching the keys.
  *
  * ============================================================================
@@ -259,8 +261,52 @@
 #define BOARD_HDR_GPIO18_PIN         18
 #define BOARD_HDR_GPIO19_PIN         19
 
+/* ---- Standard LCD: Waveshare 3.5inch RPi LCD (G) on the V4 40-pin header ----
+ * The Reef V4's J_IO is a Raspberry Pi 40-pin header (the table above is still
+ * the V3.0 2x12 one); with SW7 on GPIO the camera pads reach it. The standard
+ * panel plugs straight on it, wired as for a Raspberry Pi: ST7796S 480x320 IPS
+ * (landscape, MADCTL 0xE8 = BOARD_LCD_MADCTL, inversion on) on SPI0 and an XPT2046 resistive touch.
+ *   pin 23 SCLK GPIO7     pin 19 MOSI GPIO4     pin 21 MISO GPIO5
+ *   pin 24 LCD CS GPIO6   pin 15 DC GPIO15      pin 13 RST GPIO14
+ *   pin 12 backlight GPIO0 (high = on)          pin 26 touch CS GPIO34
+ *   pin 11 touch IRQ GPIO10 (PENIRQ, open drain, low while pressed)
+ *   pin 2/4 5 V, pin 6 GND
+ * The panel does not drive its SDO, so RDID4 reads ff. SPI0 pad roles follow
+ * pin % 4 (GPIO7 = SCLK, GPIO4 = MOSI); CS, DC, RST and the touch run as plain
+ * GPIOs, the touch bit-banged on the same pads between LCD transfers.
+ * Shared pads: SW7 must be on GPIO, so the camera is off; GPIO15/14 are the
+ * microSD card detect and supply switch, so the card must be out; GPIO10 is
+ * also SW3 and AIN4; GPIO24 (the WS2812) is SPI0's other MOSI pad, so an app
+ * that drives both switches SPI0 between them.
+ * Drivers: components/board/ipro7ai_reef (reef.h; demo apps/platform/ipro7ai_reef_lcd_demo), and
+ * apps/ai/ipro_reef_voice_panel's own src/lcd_spi.c and src/touch_xpt2046.c. */
+#define BOARD_LCD_SCLK_PIN           7
+#define BOARD_LCD_MOSI_PIN           4
+#define BOARD_LCD_MISO_PIN           5
+#define BOARD_LCD_CS_PIN             6
+#define BOARD_LCD_DC_PIN             15   /* 0 = command, 1 = data */
+#define BOARD_LCD_RST_PIN            14   /* active low */
+#define BOARD_LCD_BL_PIN             0    /* backlight enable, high = on */
+#define BOARD_LCD_WIDTH              480  /* landscape */
+#define BOARD_LCD_HEIGHT             320
+/* The standard orientation of the picture on the Reef (2026-12-01): MY | MX | MV | BGR, 180
+ * degrees from the first bring-up's 0x28. Every driver of this panel takes it from here. */
+#define BOARD_LCD_MADCTL             0xE8
+#define BOARD_TOUCH_CS_PIN           34   /* XPT2046 CS, high while the LCD talks */
+#define BOARD_TOUCH_IRQ_PIN          10   /* XPT2046 PENIRQ, low while pressed */
+/* Touch calibration for BOARD_LCD_MADCTL: raw readings at the picture's left, right, top and
+ * bottom edges; SWAP 1 = the picture's x follows raw Y. Measured on a Reef V4 with MADCTL 0x28
+ * (2026-11-28: corners TL 3494/466, TR 3509/3653, BR 570/3445, BL 293/226, edges extended with
+ * the panel's full span of 3632 x 3507 raw) and mirrored for 0xE8; a tap at the top left corner
+ * then read 19,23 (2026-12-01). For MADCTL 0x28: 131, 3764, 3721, 213, 1. */
+#define BOARD_TOUCH_CAL_X0           3764
+#define BOARD_TOUCH_CAL_X1           131
+#define BOARD_TOUCH_CAL_Y0           213
+#define BOARD_TOUCH_CAL_Y1           3721
+#define BOARD_TOUCH_CAL_SWAP         1
+
 /* ---- Capability flags ---- */
-#define BOARD_HAS_LCD                0
+#define BOARD_HAS_LCD                1    /* the standard LCD above, on the header */
 #define BOARD_HAS_CAMERA             1
 #define BOARD_HAS_SPEAKER            1
 #define BOARD_HAS_HEADPHONE          1

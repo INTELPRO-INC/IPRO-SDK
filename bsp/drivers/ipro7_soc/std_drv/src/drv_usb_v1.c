@@ -764,6 +764,94 @@ int usbd_ep_start_read(const uint8_t ep, uint8_t *data, uint32_t data_len)
  */
 #define USB_EP_BUSY_TIMEOUT     5000
 
+/*
+ * Bulk / interrupt OUT, CPU path: is there a packet in the FIFO?
+ *
+ * EP_RDY is the completion flag. set_ready arms the endpoint; the controller
+ * takes one packet, clears EP_RDY, latches EP_DONE and NAKs the host until the
+ * next set_ready. Measured 2026-11-27 on the IPRO7AI Reef (CDC bulk OUT, 3.6 MB,
+ * 512-entry ISR trace): when EP_RDY first reads 0 the FIFO count is already
+ * final (431/431 packets), and every packet latches its own EP_DONE.
+ *
+ * So an EP_DONE that finds EP_RDY still set with an empty FIFO belongs to a
+ * packet an earlier pass already took, and is ignored. The code this replaces
+ * read such an entry as "EP_DONE before the data" and spun until the NEXT
+ * packet had landed (~55 us), whose own EP_DONE then started the next spin:
+ * the ISR ran one packet behind for the whole transfer, took 99.6% of the CPU
+ * (10.86 s of a 10.91 s, 3.6 MB receive), the USB IRQ was pending again at
+ * every exit, and the level-0 FreeRTOS tick advanced 11 ms in those 10.9 s.
+ * An empty completion (EP_RDY clear, no bytes: ~10,570 per 3.6 MB from a Mac,
+ * one per ~5.4 packets whether the transfer took 10.9 s or 3.8 s, so they
+ * come from the host's transfers, not from time) also spun the full 128-retry
+ * budget (~625 us) while the endpoint NAKed: with the lag, CDC bulk OUT ran
+ * at 0.33 MB/s. Now 3.6 MB takes 3.8-4.1 s, the ISR ~14% of the CPU.
+ *
+ * Returns -1: nothing taken since set_ready (leave the endpoint armed);
+ *          0: empty completion (re-arm);
+ *         >0: bytes in the FIFO.
+ * Waits are timed on the SysTimer so they hold at any CPU clock.
+ */
+#define USB_OUT_PKT_WAIT_US   100U  /* > one 64-byte FS packet on the wire (~43 us) */
+#define USB_OUT_SETTLE_US     2U    /* a short count must hold this long */
+#define USB_OUT_EMPTY_US      2U    /* an empty FIFO must stay empty this long */
+
+static inline uint32_t drv_usb_mtime(void)
+{
+    return (uint32_t)SysTimer_GetLoadValue();
+}
+
+static int drv_usb_out_packet_count(uint8_t ep_idx)
+{
+    const uint32_t mps = g_udc.out_ep[ep_idx].ep_mps;
+    uint32_t t0;
+
+    if (drv_usb_ep_isbusy(ep_idx)) {
+        if (drv_usb_get_rxcount(ep_idx) == 0) {
+            g_usb_irq_stats.out_stale_done++;
+            return -1;
+        }
+        /* Bytes are landing: this packet completes within its wire time. */
+        g_usb_irq_stats.out_busy_timeout++;
+        t0 = drv_usb_mtime();
+        while (drv_usb_ep_isbusy(ep_idx)) {
+            if (drv_usb_mtime() - t0 > USB_OUT_PKT_WAIT_US * SOC_TIMER_TICK_PER_US) {
+                return -1;   /* its completion latches EP_DONE again */
+            }
+        }
+    }
+
+    const uint32_t first = drv_usb_get_rxcount(ep_idx);
+    if (first >= mps) {
+        return (int)first;   /* full packet: nothing more can arrive */
+    }
+
+    /* Short or empty: accept the count once it has held for the settle time. */
+    if (first == 0) {
+        g_usb_irq_stats.out_rxcount_zero++;
+    }
+    const uint32_t hold = (first ? USB_OUT_SETTLE_US : USB_OUT_EMPTY_US) * SOC_TIMER_TICK_PER_US;
+    uint32_t count = first;
+    t0 = drv_usb_mtime();
+    uint32_t since = t0;
+    while (drv_usb_mtime() - since < hold) {
+        const uint32_t c = drv_usb_get_rxcount(ep_idx);
+        if (c != count) {
+            count = c;
+            since = drv_usb_mtime();
+        }
+        if (drv_usb_mtime() - t0 > USB_OUT_PKT_WAIT_US * SOC_TIMER_TICK_PER_US) {
+            break;
+        }
+    }
+    if (count != first) {
+        g_usb_irq_stats.out_rxz_recovered++;
+    }
+    if (count == 0) {
+        g_usb_irq_stats.out_rxz_still++;
+    }
+    return (int)count;
+}
+
 static inline bool drv_usb_ep_wait_ready(uint8_t ep_idx)
 {
     for (int i = 0; i < USB_EP_BUSY_TIMEOUT; i++) {
@@ -1033,22 +1121,25 @@ void USBD_IRQHandler(void)
                     continue;
                 }
 
-                /* Skip EP_RDY wait for bulk endpoints — the IPRO7 USB
-                 * controller sometimes delays clearing STS_EP_RDY for
-                 * tens of microseconds after EP_DONE, but FIFO data is
-                 * already valid.  Waiting caused 1-4% packet loss and
-                 * permanently blocked the OUT pipe.  Read FIFO directly;
-                 * if empty, treat as ghost interrupt. */
-                if (g_udc.out_ep[ep_idx].ep_type == 1) { /* isochronous */
-                    /* ISO: data is ready when interrupt fires, no wait */
-                } else if (!drv_usb_ep_isbusy(ep_idx)) {
-                    /* Normal: EP_RDY already cleared — fast path */
-                } else {
-                    /* EP_RDY still set — brief wait then proceed */
-                    g_usb_irq_stats.out_busy_timeout++;
-                    for (volatile int i = 0; i < 200; i++) {}
+                if (g_udc.out_ep[ep_idx].ep_type != 1) {   /* bulk / interrupt */
+                    int n = drv_usb_out_packet_count(ep_idx);
+                    if (n < 0) {
+                        continue;                 /* nothing taken since set_ready */
+                    }
+                    if (n == 0) {
+                        /* Empty completion: re-arm WITHOUT clearing the FIFO
+                         * (a clear could wipe a packet the host has ACKed). */
+                        drv_usb_ep_set_ready(ep_idx);
+                        continue;
+                    }
+                    rx_count = (uint16_t)n;
+                    goto out_have_count;
                 }
 
+                /* Isochronous: unchanged by the 2026-11-27 bulk rework. For
+                 * bulk, the "count climbs after EP_DONE" below turned out to be
+                 * the NEXT packet landing while the ISR ran one packet behind
+                 * (see drv_usb_out_packet_count). */
                 rx_count = drv_usb_get_rxcount(ep_idx);
 
                 /* RX_FIFO_CNT is NOT final when EP_DONE fires: the count
@@ -1096,6 +1187,8 @@ void USBD_IRQHandler(void)
                      * partial) and the stability wait saved the packet. */
                     if (first != rx_count) g_usb_irq_stats.out_rxz_recovered++;
                 }
+
+out_have_count:
 
                 /* Never copy more than the transfer armed for. rx_count above
                  * xfer_len means the FIFO holds MORE than one armed packet -- a

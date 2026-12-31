@@ -1,0 +1,9 @@
+# IPRO7AI Reef voice control example.
+# The SDK reads .config directly; Kconfig documents the options but its
+# depends/select are not evaluated (see docs/sdk/Configuration_Guide.md).
+
+menu "Voice control example"
+
+comment "Needs IPRO7AI_REEF, USE_PSRAM, AI_SUPPORT, AUDIO_CAPTURE, COMPONENTS_IPRO_LLM_ENABLE and COMPONENTS_XZ_ENABLE"
+
+endmenu

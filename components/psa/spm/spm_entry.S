@@ -28,7 +28,7 @@
 #define MT_MEPC     (4 * 14)
 #define MT_MSUBM    (4 * 15)
 
-/* Nuclei mcause.MPIL, previous interrupt level */
+/* Core-specific mcause.MPIL, previous interrupt level */
 #define MCAUSE_MPIL 0x00FF0000
 
 /* Caller-saved registers in their SAVE_CONTEXT slots */
